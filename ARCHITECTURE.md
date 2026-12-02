@@ -1,159 +1,160 @@
-# Electrust: arquitectura
+# Electrust architecture
 
-Runtime de escritorio ligero que ejecuta UIs **React + TypeScript** sin Chromium ni
-WebView: el bundle de Vite corre en un **isolate V8 embebido (`deno_core`)**, el layout
-lo calcula **Taffy** (Flexbox/Grid) y el pintado va directo a GPU con **Vello / WGPU**
-sobre una ventana **winit**.
+Electrust is a lightweight desktop runtime for **React + TypeScript** UIs that uses
+neither Chromium nor a WebView. The Vite bundle runs in an **embedded V8 isolate
+(`deno_core`)**, **Taffy** (Flexbox/Grid) computes layout, and **Vello / WGPU** paints
+straight to the GPU inside a **winit** window.
 
 ```
-┌──────────────────────── proceso único, hilo principal ────────────────────────┐
+┌──────────────────────── single process, main thread ──────────────────────────┐
 │                                                                               │
 │  packages/app-ui (React)                                                      │
 │        │ JSX <box>/<text>                                                     │
 │  packages/react-renderer (react-reconciler HostConfig)                        │
-│        │ acumula UiCommand[] durante render + commit                          │
-│        │ resetAfterCommit → Deno.core.ops.op_commit_ui_batch(batch)  (1 cruce) │
-│ ───────┼──────────────────────── frontera V8 ⇄ Rust ───────────────────────── │
-│  crates/js-runtime   (deno_core, extensión `electrust_ui`)                    │
+│        │ collects UiCommand[] during render + commit                          │
+│        │ resetAfterCommit → Deno.core.ops.op_commit_ui_batch(batch) (1 crossing)│
+│ ───────┼──────────────────────── V8 ⇄ Rust boundary ───────────────────────── │
+│  crates/js-runtime   (deno_core, `electrust_ui` extension)                    │
 │        │ BatchQueue (Rc<RefCell<Vec<UiBatch>>>)                                │
-│  crates/app-shell    (winit ApplicationHandler: orquestador)                  │
+│  crates/app-shell    (winit ApplicationHandler: orchestrator)                 │
 │        │ drain() → apply_batch()                                              │
 │  crates/ui-engine    SceneTree ⇄ TaffyTree → LayoutRect → vello::Scene        │
 │        │                                                                      │
-│  crates/app-shell/gpu.rs  Vello Renderer → textura → blit → swapchain (WGPU)  │
+│  crates/app-shell/gpu.rs  Vello Renderer → texture → blit → swapchain (WGPU)  │
 │                                                                               │
-│  Entrada: winit → hit_test (ui-engine) → UiEvent → __electrust.dispatchEvent  │
-│           → handler React → setState → nuevo commit → nuevo batch             │
+│  Input: winit → hit_test (ui-engine) → UiEvent → __electrust.dispatchEvent    │
+│         → React handler → setState → new commit → new batch                   │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
-## Crates y paquetes (separación de responsabilidades)
+## Crates and packages
 
-| Unidad | Responsabilidad | Depende de | NO conoce |
+| Unit | Responsibility | Depends on | Does NOT know about |
 |---|---|---|---|
-| `core-protocol` | Contrato JS⇄Rust: `UiCommand`, `UiBatch`, `UiEvent`, `Style`, `Color`, `Dimension` | `serde` | V8, Taffy, Vello, winit |
-| `ui-engine` | Árbol de escena retenido, sincronización con Taffy, layout absoluto, hit-testing, codificación de `vello::Scene` (CPU) | `core-protocol`, `taffy`, `vello` | V8, ventanas, event loops, GPU device |
-| `js-runtime` | `JsRuntime` de deno_core, extensión `electrust_ui` (ops + bootstrap JS), carga del bundle, `tick()` no bloqueante, despacho de eventos | `core-protocol`, `deno_core` | Taffy, Vello, winit |
-| `app-shell` | Binario `electrust`: ventana winit, superficie WGPU, renderer Vello, bucle de eventos, orquestación | todos | — |
-| `react-renderer` | `HostConfig` de `react-reconciler`, batching de mutaciones, enrutado de eventos a handlers, runtime JSX propio | `react-reconciler` | Rust (solo vía `bridge.ts`) |
-| `app-ui` | App de ejemplo (contador) | `react-renderer`, `react` | — |
+| `core-protocol` | JS⇄Rust contract: `UiCommand`, `UiBatch`, `UiEvent`, `Style`, `Color`, `Dimension` | `serde` | V8, Taffy, Vello, winit |
+| `ui-engine` | Retained scene tree, Taffy sync, absolute layout, hit-testing, `vello::Scene` encoding (CPU) | `core-protocol`, `taffy`, `vello` | V8, windows, event loops, GPU device |
+| `js-runtime` | deno_core `JsRuntime`, `electrust_ui` extension (ops + JS bootstrap), bundle loading, non-blocking `tick()`, event dispatch | `core-protocol`, `deno_core` | Taffy, Vello, winit |
+| `app-shell` | `electrust` binary: winit window, WGPU surface, Vello renderer, event loop, orchestration | all of the above | — |
+| `react-renderer` | `react-reconciler` `HostConfig`, mutation batching, event routing to handlers, custom JSX runtime | `react-reconciler` | Rust (only through `bridge.ts`) |
+| `app-ui` | Example app (counter) | `react-renderer`, `react` | — |
 
-Reglas:
+Rules:
 
-* Las dependencias apuntan hacia `core-protocol`; ningún crate de dominio depende de `app-shell`.
-* `ui-engine` y `js-runtime` no se conocen entre sí: `app-shell` mueve los datos de uno a otro.
-* `ui-engine` traduce `core_protocol::Style` → `taffy::Style` y → brochas de Vello. Así el
-  contrato JS no se rompe cuando Taffy/Vello cambian su API (Taffy 0.16 ya cambió
-  `AlignItems` de enum a struct, y no afectó al protocolo).
-* `wgpu` no es dependencia directa: se usa `vello::wgpu` para evitar desajustes de versión.
+* Dependencies point towards `core-protocol`. No domain crate depends on `app-shell`.
+* `ui-engine` and `js-runtime` don't know about each other; `app-shell` moves data between them.
+* `ui-engine` translates `core_protocol::Style` into `taffy::Style` and into Vello
+  brushes, so the JS contract survives API changes in Taffy/Vello. Taffy 0.16 already
+  turned `AlignItems` from an enum into a struct, and the protocol was unaffected.
+* `wgpu` is not a direct dependency. We use `vello::wgpu` so the versions cannot drift.
 
-## Flujo de datos
+## Data flow
 
-### 1. Render inicial
+### 1. Initial render
 
-1. `app-shell` crea un runtime Tokio *current-thread* y entra en su contexto (`tokio.enter()`):
-   V8 programa tareas diferidas sobre Tokio, así que el isolate tiene que crearse dentro.
-2. `UiRuntime::new()` registra la extensión `electrust_ui`. Su `bootstrap.js` instala
-   `console`, `setTimeout`/`setInterval` (sobre los timers nativos de deno_core),
-   `performance.now` y `globalThis.__electrust` (puente de eventos).
-3. `load_bundle_file("packages/app-ui/dist/app.js")` evalúa el módulo ES autocontenido.
-   React crea instancias, el `HostConfig` encola `createNode`/`setText`/`appendChild`
-   y en `resetAfterCommit` envía **un único array** a `op_commit_ui_batch`.
-4. El op deserializa (`#[serde] UiBatch`) y lo deja en la `BatchQueue`.
-5. Al crear la ventana (`resumed`), `app-shell` vacía la cola, aplica los batches al
-   `SceneTree` y pide un redraw.
-6. `RedrawRequested`: `compute_layout(viewport)` (solo si hay cambios o cambió el
-   viewport) → `paint(scene, scale)` → `Gpu::render` (Vello → textura intermedia → blit
-   → `queue.present`).
+1. `app-shell` creates a *current-thread* Tokio runtime and enters its context
+   (`tokio.enter()`). V8 schedules delayed tasks on Tokio, so the isolate has to be created inside it.
+2. `UiRuntime::new()` registers the `electrust_ui` extension. Its `bootstrap.js` installs
+   `console`, `setTimeout`/`setInterval` (on top of deno_core's native timers),
+   `performance.now` and `globalThis.__electrust` (the event bridge).
+3. `load_bundle_file("packages/app-ui/dist/app.js")` evaluates the self-contained ES
+   module. React creates instances, the `HostConfig` queues
+   `createNode`/`setText`/`appendChild` commands, and `resetAfterCommit` sends **one
+   array** to `op_commit_ui_batch`.
+4. The op deserializes it (`#[serde] UiBatch`) and pushes it onto the `BatchQueue`.
+5. When the window is created (`resumed`), `app-shell` drains the queue, applies the
+   batches to the `SceneTree` and requests a redraw.
+6. On `RedrawRequested`, three steps run in order:
+   1. `compute_layout(viewport)`, only if something changed or the viewport changed.
+   2. `paint(scene, scale)`.
+   3. `Gpu::render`: Vello renders to an intermediate texture, which is blitted to the swapchain and presented with `queue.present`.
 
-### 2. Interacción (bucle completo)
+### 2. Interaction (full loop)
 
 ```
 winit MouseInput(Released) ─► SceneTree::hit_test(x, y, Click)
   ─► UiRuntime::dispatch_event(UiEvent{target, kind:"click", ...})
   ─► __electrust.dispatchEvent ─► createRoot listener ─► instances.get(target).props.onClick
-  ─► reconciler.discreteUpdates(handler) + flushSyncWork()   (commit síncrono)
-  ─► resetAfterCommit ─► op_commit_ui_batch([...])          (1 cruce V8→Rust)
+  ─► reconciler.discreteUpdates(handler) + flushSyncWork()   (synchronous commit)
+  ─► resetAfterCommit ─► op_commit_ui_batch([...])          (1 V8→Rust crossing)
   ─► app-shell.sync_tree() ─► apply_batch ─► request_redraw ─► layout + paint
 ```
 
-Al usar prioridad *discrete*, el commit ocurre antes de volver a Rust, así que la
-actualización llega en la misma iteración de winit en la que se hizo el clic.
+Because the update runs at *discrete* priority, React commits before control returns to
+Rust. The update therefore lands in the same winit iteration as the click.
 
-### 3. Event loop y threading
+### 3. Event loop and threading
 
-* **Todo vive en el hilo principal**: macOS exige ventanas en el main thread y
-  `JsRuntime` es `!Send`. Sin hilos no hay locks en el camino crítico (`Rc<RefCell>`).
-* En `about_to_wait`, `app-shell` hace `tokio.block_on(yield_now(); poll_event_loop)`:
-  un turno **no bloqueante**. El `yield_now` deja que Tokio procese los timers vencidos.
-* Si JS sigue teniendo trabajo pendiente (`JsLoopState::Busy`), el bucle vuelve a
-  despertar en 4 ms (`ControlFlow::WaitUntil`); si está ocioso, `ControlFlow::Wait`
-  (0 % CPU en reposo).
-* **Evolución prevista** (Fase 5): pasar V8 a un hilo dedicado con canales
-  (`UiBatch` → main, `UiEvent` → JS) y un `EventLoopProxy` para despertar winit, de
-  modo que un JS lento nunca bloquee el pintado ni el redimensionado.
+* **Everything runs on the main thread.** macOS requires windows on the main thread,
+  and `JsRuntime` is `!Send`. With no threads, the hot path needs no locks (`Rc<RefCell>`).
+* In `about_to_wait`, `app-shell` runs `tokio.block_on(yield_now(); poll_event_loop)`, a
+  **non-blocking** turn. The `yield_now` lets Tokio fire expired timers.
+* While JS still has pending work (`JsLoopState::Busy`), the loop wakes again after 4 ms
+  (`ControlFlow::WaitUntil`). When JS is idle, it uses `ControlFlow::Wait`, so CPU use at rest is 0%.
+* **Planned evolution** (Phase 5): move V8 to a dedicated thread, with channels for
+  `UiBatch` (to the main thread) and `UiEvent` (to JS), plus an `EventLoopProxy` to wake
+  winit. A slow JS handler then can no longer block painting or resizing.
 
-## Decisiones (ADR resumidas)
+## Decisions (condensed ADRs)
 
-**ADR-001: batching por commit.** Un op por nodo costaría un cruce V8⇄Rust por
-mutación. Se acumula todo y se envía una vez en `resetAfterCommit`. Las mutaciones de
-la fase de render (`createInstance`, `appendInitialChild`) también se encolan: los nodos
-quedan *detached* hasta que el commit los cuelga de un padre adjunto.
+**ADR-001: batching per commit.** One op per node would cost one V8⇄Rust crossing per
+mutation. Instead, everything is collected and sent once from `resetAfterCommit`.
+Render-phase mutations (`createInstance`, `appendInitialChild`) are queued too; the nodes
+stay *detached* until the commit attaches them to an attached parent.
 
-**ADR-002: codificación del puente (serde_v8 hoy, binario mañana).** `#[serde] UiBatch`
-es simple y está tipado, y para el MVP sobra. Si el profiling lo pide, se pasará a un
-`Uint32Array` empaquetado con una tabla de strings, sin cambiar la semántica del
-protocolo (los tests de `core-protocol` fijan el formato de cable).
+**ADR-002: bridge encoding (serde_v8 today, binary later).** `#[serde] UiBatch` is simple
+and typed, and it is plenty for the MVP. If profiling demands it, we will switch to a
+packed `Uint32Array` plus a string table without changing the protocol's semantics. The
+`core-protocol` tests pin the wire format.
 
-**ADR-003: IDs asignados en JS.** Un contador monotónico en JS evita round-trips para
-obtener IDs. El ID `0` (`ROOT_NODE_ID`) está reservado para el contenedor raíz nativo.
+**ADR-003: ids allocated in JS.** A monotonic counter in JS avoids round-trips to get
+ids. Id `0` (`ROOT_NODE_ID`) is reserved for the native root container.
 
-**ADR-004: props completas en `updateProps`.** React 19 ya no calcula `updatePayload`;
-`commitUpdate` recibe las props nuevas. El renderer solo cruza el puente si cambió
-algo serializable (style superficial, `testID` o la *presencia* de handlers). Los
-handlers nunca salen de JS: solo se anuncian en `listeners`, y así el hit-testing
-descarta nodos no interactivos.
+**ADR-004: full props in `updateProps`.** React 19 no longer computes an `updatePayload`;
+`commitUpdate` receives the new props instead. The renderer only crosses the bridge when
+something serializable changed: a shallow `style` difference, `testID`, or whether
+handlers are present. Handlers never leave JS. They are announced only through
+`listeners`, which also lets hit-testing skip non-interactive nodes.
 
-**ADR-005: runtime JSX propio.** `@types/react` ya define `<text>` como elemento SVG.
-En lugar de aumentar el `JSX` global, el paquete expone `jsx-runtime` con su propio
-namespace `JSX` (solo `<box>` y `<text>`), activado con
-`"jsxImportSource": "@electrust/react-renderer"`. Como efecto secundario, `<div>` da error de compilación.
+**ADR-005: custom JSX runtime.** `@types/react` already defines `<text>` as an SVG
+element. Instead of augmenting the global `JSX`, the package ships a `jsx-runtime` with
+its own `JSX` namespace that contains only `<box>` and `<text>`. Apps enable it with
+`"jsxImportSource": "@electrust/react-renderer"`. As a side effect, `<div>` is a compile error.
 
-**ADR-006: defaults estilo React Native.** `flex-direction: column`, `flex-shrink: 0`;
-`<text>` usa fila con wrap para sus *runs*. Es más predecible para UIs de app que CSS.
+**ADR-006: React Native-style defaults.** `flex-direction: column`, `flex-shrink: 0`;
+`<text>` lays out its *runs* as a wrapping row. This is more predictable than CSS for app UIs.
 
-**ADR-007: errores de batch no fatales.** `apply_batch` salta comandos inválidos, los
-registra y devuelve `Vec<EngineError>`: una mutación corrupta no tumba la UI.
+**ADR-007: batch errors are not fatal.** `apply_batch` skips invalid commands, logs them
+and returns `Vec<EngineError>`, so a corrupt mutation cannot take the UI down.
 
-**ADR-008: bundle autocontenido.** Vite en modo librería genera un único módulo ES
-(React incluido, `process.env.NODE_ENV` sustituido con `define`). El lado nativo usa
-`load_main_es_module_from_code` sin module loader: no hay resolución de imports en runtime.
+**ADR-008: self-contained bundle.** Vite in library mode emits a single ES module, with
+React included and `process.env.NODE_ENV` replaced through `define`. The native side uses
+`load_main_es_module_from_code` with no module loader, so no imports are resolved at runtime.
 
-## Estado actual de los subsistemas
+## Subsystem status
 
-| Subsistema | Estado |
+| Subsystem | Status |
 |---|---|
-| Protocolo + tests de formato de cable | ✅ |
-| Extensión deno_core, timers, consola, puente de eventos | ✅ (test de round-trip) |
-| SceneTree + Taffy + hit-testing | ✅ (tests unitarios) |
-| Pintado de rectángulos redondeados, bordes, opacidad (en alpha) | ✅ básico |
-| Texto | ⚠️ medición aproximada (`text.rs`) y barras *placeholder* en lugar de glifos (Fase 3) |
-| Eventos click / pointer down/up / enter/leave | ✅ básico, sin bubbling |
-| HMR, empaquetado de assets, accesibilidad | ⏳ Fase 5 |
+| Protocol + wire format tests | ✅ |
+| deno_core extension, timers, console, event bridge | ✅ (round-trip test) |
+| SceneTree + Taffy + hit-testing | ✅ (unit tests) |
+| Painting rounded rectangles, borders, opacity (folded into alpha) | ✅ basic |
+| Text | ⚠️ approximate measurement (`text.rs`) and placeholder bars instead of glyphs (Phase 3) |
+| click / pointer down/up / enter/leave events | ✅ basic, no bubbling |
+| HMR, asset bundling, accessibility | ⏳ Phase 5 |
 
-## Requisitos de toolchain
+## Toolchain requirements
 
-* Rust **≥ 1.91** (deno_core 0.413 usa `TypeId::of` en contexto `const`). Probado con 1.100.1.
+* Rust **≥ 1.91**, because deno_core 0.413 uses `TypeId::of` in a `const` context. Tested with 1.100.1.
 * Node ≥ 22, pnpm 12.
-* La primera compilación descarga el binario estático precompilado de V8 (crate `v8`), de unos 100 MB.
+* The first build downloads V8's prebuilt static library (the `v8` crate), about 100 MB.
 
-## Comandos útiles
+## Useful commands
 
 ```bash
 pnpm install && pnpm build                       # bundle → packages/app-ui/dist/app.js
-cargo run -p app-shell                           # ventana
-cargo run -p app-shell -- --headless             # smoke test sin GPU (CI)
-ELECTRUST_DUMP_TREE=1 cargo run -p app-shell     # imprime el árbol en cada frame con cambios
-RUST_LOG=debug cargo run -p app-shell            # logs detallados (incluye console.* de JS)
+cargo run -p app-shell                           # window
+cargo run -p app-shell -- --headless             # smoke test without a GPU (CI)
+ELECTRUST_DUMP_TREE=1 cargo run -p app-shell     # print the tree on every frame with changes
+RUST_LOG=debug cargo run -p app-shell            # verbose logs (includes JS console.*)
 cargo test --workspace && pnpm typecheck
 ```

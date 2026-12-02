@@ -13,9 +13,12 @@
     "start": "pnpm build && cargo run -p app-shell",
     "start:debug": "pnpm build && ELECTRUST_DUMP_TREE=1 cargo run -p app-shell",
     "smoke": "pnpm build && cargo run -p app-shell -- --headless",
-    "check": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm typecheck"
+    "check": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm typecheck && pnpm spec:validate",
+    "spec": "openspec list --specs",
+    "spec:validate": "openspec validate --all --strict"
   },
   "devDependencies": {
+    "@fission-ai/openspec": "^2.2.0",
     "typescript": "^7.0.2"
   }
 }

@@ -62,21 +62,13 @@ fn edges_lpa(e: proto::Edges) -> Rect<LengthPercentageAuto> {
 /// Translates engine-agnostic protocol style into a Taffy style.
 ///
 /// Defaults intentionally follow React Native (column direction, `flex-shrink: 0`)
-/// rather than CSS, which is the more predictable model for app UIs. `<text>` lays
-/// its runs out inline (row + wrap) until Phase 3 shapes them as one paragraph.
-pub(crate) fn to_taffy(kind: proto::NodeKind, style: &proto::Style) -> Style {
-    let default_direction = match kind {
-        proto::NodeKind::Text => proto::FlexDirection::Row,
-        _ => proto::FlexDirection::Column,
-    };
+/// rather than CSS, which is the more predictable model for app UIs. `kind` is kept for
+/// kind-specific defaults; `text` nodes are leaves, so flex settings only matter for
+/// `box` nodes.
+pub(crate) fn to_taffy(_kind: proto::NodeKind, style: &proto::Style) -> Style {
     let mut s = Style {
         display: Display::Flex,
-        flex_wrap: if kind == proto::NodeKind::Text {
-            FlexWrap::Wrap
-        } else {
-            FlexWrap::NoWrap
-        },
-        flex_direction: match style.flex_direction.unwrap_or(default_direction) {
+        flex_direction: match style.flex_direction.unwrap_or_default() {
             proto::FlexDirection::Row => FlexDirection::Row,
             proto::FlexDirection::Column => FlexDirection::Column,
             proto::FlexDirection::RowReverse => FlexDirection::RowReverse,

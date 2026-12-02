@@ -1,5 +1,10 @@
 //! `electrust --headless`: runs the full JS -> scene tree -> layout -> hit-test loop
 //! without a window or GPU. Used as a smoke test (CI) and for debugging batches.
+//!
+//! With `--render-png <dir>` it also renders the initial frame and the frame after the
+//! clicks to PNG files through the real Vello/WGPU path (this one needs a GPU).
+
+use std::path::Path;
 
 use std::task::Poll;
 
@@ -8,15 +13,30 @@ use core_protocol::{EventKind, NodeId, PointerButton, UiEvent};
 use js_runtime::{JsLoopState, UiRuntime};
 use ui_engine::{SceneTree, Viewport};
 
+use crate::offscreen::Offscreen;
+
 const VIEWPORT: Viewport = Viewport {
     width: 800.0,
     height: 600.0,
 };
 
-pub fn run(tokio: &tokio::runtime::Runtime, runtime: &mut UiRuntime) -> anyhow::Result<()> {
+/// Device pixel ratio of the PNG frames, so text is checked at Retina density.
+const PNG_SCALE: f64 = 2.0;
+
+pub fn run(
+    tokio: &tokio::runtime::Runtime,
+    runtime: &mut UiRuntime,
+    render_png: Option<&Path>,
+) -> anyhow::Result<()> {
+    let mut offscreen = render_png
+        .map(|dir| Offscreen::new(dir, VIEWPORT, PNG_SCALE))
+        .transpose()?;
     let mut tree = SceneTree::new();
     settle(tokio, runtime, &mut tree)?;
     println!("== initial render ==\n{}", tree.debug_dump());
+    if let Some(offscreen) = &mut offscreen {
+        offscreen.write(&tree, "0-initial")?;
+    }
 
     let target = find_by_test_id(&tree, "button:Increment")
         .context("no node with testID=\"button:Increment\" (is this the demo app?)")?;
@@ -27,6 +47,9 @@ pub fn run(tokio: &tokio::runtime::Runtime, runtime: &mut UiRuntime) -> anyhow::
         println!("after click #{i}: progress-fill = {fill:?}");
     }
     println!("== after 3 clicks ==\n{}", tree.debug_dump());
+    if let Some(offscreen) = &mut offscreen {
+        offscreen.write(&tree, "1-after-3-clicks")?;
+    }
 
     let width = find_by_test_id(&tree, "progress-fill")
         .and_then(|id| tree.layout_rect(id))

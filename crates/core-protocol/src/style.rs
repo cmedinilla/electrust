@@ -252,9 +252,219 @@ pub struct Style {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f32>,
 
-    // ---- Text (→ Phase 3: parley) ----
+    // ---- Text (→ ui-engine text engine) ----
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<Color>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f32>,
+    /// Comma-separated family list, generics allowed (`"Inter, sans-serif"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_weight: Option<FontWeight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_style: Option<FontStyle>,
+    /// Absolute line height in logical px (React Native semantics, not a multiplier).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_height: Option<LineHeight>,
+    /// Extra advance between characters in logical px (may be negative).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub letter_spacing: Option<f32>,
+    /// Paragraph-level: only read on the paragraph root.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_align: Option<TextAlign>,
+}
+
+impl Style {
+    /// True if any property that affects text *shaping* differs between `self` and
+    /// `other` (color, opacity and alignment do not require re-shaping).
+    pub fn text_shaping_differs(&self, other: &Style) -> bool {
+        self.font_size != other.font_size
+            || self.font_family != other.font_family
+            || self.font_weight != other.font_weight
+            || self.font_style != other.font_style
+            || self.line_height != other.line_height
+            || self.letter_spacing != other.letter_spacing
+    }
+}
+
+/// Font weight in `1..=1000`. Wire format: a number, `"normal"` (400) or `"bold"` (700).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "FontWeightRepr", into = "u16")]
+pub struct FontWeight(u16);
+
+impl FontWeight {
+    pub const NORMAL: FontWeight = FontWeight(400);
+    pub const BOLD: FontWeight = FontWeight(700);
+
+    /// Returns `None` outside `1..=1000`.
+    pub const fn new(value: u16) -> Option<Self> {
+        if value >= 1 && value <= 1000 {
+            Some(Self(value))
+        } else {
+            None
+        }
+    }
+
+    pub const fn value(self) -> u16 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("invalid fontWeight {0}: expected a number in 1..=1000, \"normal\" or \"bold\"")]
+pub struct FontWeightParseError(String);
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FontWeightRepr {
+    Number(f64),
+    Keyword(String),
+}
+
+impl TryFrom<FontWeightRepr> for FontWeight {
+    type Error = FontWeightParseError;
+    fn try_from(value: FontWeightRepr) -> Result<Self, Self::Error> {
+        match value {
+            FontWeightRepr::Number(n) if n.fract() == 0.0 && (1.0..=1000.0).contains(&n) => {
+                Ok(FontWeight(n as u16))
+            }
+            FontWeightRepr::Number(n) => Err(FontWeightParseError(n.to_string())),
+            FontWeightRepr::Keyword(k) => match k.as_str() {
+                "normal" => Ok(FontWeight::NORMAL),
+                "bold" => Ok(FontWeight::BOLD),
+                _ => Err(FontWeightParseError(format!("{k:?}"))),
+            },
+        }
+    }
+}
+
+impl From<FontWeight> for u16 {
+    fn from(w: FontWeight) -> Self {
+        w.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FontStyle {
+    #[default]
+    Normal,
+    Italic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TextAlign {
+    #[default]
+    Start,
+    End,
+    Left,
+    Right,
+    Center,
+}
+
+/// A strictly positive line height in logical px.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "f32", into = "f32")]
+pub struct LineHeight(f32);
+
+impl LineHeight {
+    /// Returns `None` unless `px` is finite and greater than zero.
+    pub fn new(px: f32) -> Option<Self> {
+        (px.is_finite() && px > 0.0).then_some(Self(px))
+    }
+
+    pub const fn px(self) -> f32 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("invalid lineHeight {0}: expected a positive number of logical pixels")]
+pub struct LineHeightParseError(f32);
+
+impl TryFrom<f32> for LineHeight {
+    type Error = LineHeightParseError;
+    fn try_from(px: f32) -> Result<Self, Self::Error> {
+        LineHeight::new(px).ok_or(LineHeightParseError(px))
+    }
+}
+
+impl From<LineHeight> for f32 {
+    fn from(l: LineHeight) -> Self {
+        l.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn style(json: &str) -> Result<Style, serde_json::Error> {
+        serde_json::from_str(json)
+    }
+
+    #[test]
+    fn decodes_full_text_style() {
+        let s = style(
+            r#"{"fontFamily":"Inter, sans-serif","fontWeight":600,"fontStyle":"italic",
+                "lineHeight":24,"letterSpacing":-0.5,"textAlign":"center"}"#,
+        )
+        .unwrap();
+        assert_eq!(s.font_family.as_deref(), Some("Inter, sans-serif"));
+        assert_eq!(s.font_weight, FontWeight::new(600));
+        assert_eq!(s.font_style, Some(FontStyle::Italic));
+        assert_eq!(s.line_height.map(LineHeight::px), Some(24.0));
+        assert_eq!(s.letter_spacing, Some(-0.5));
+        assert_eq!(s.text_align, Some(TextAlign::Center));
+    }
+
+    #[test]
+    fn font_weight_keywords_and_range() {
+        assert_eq!(
+            style(r#"{"fontWeight":"bold"}"#).unwrap().font_weight,
+            Some(FontWeight::BOLD)
+        );
+        assert_eq!(
+            style(r#"{"fontWeight":"normal"}"#).unwrap().font_weight,
+            Some(FontWeight::NORMAL)
+        );
+        assert_eq!(
+            style(r#"{"fontWeight":1000}"#).unwrap().font_weight,
+            FontWeight::new(1000)
+        );
+        assert!(style(r#"{"fontWeight":0}"#).is_err());
+        assert!(style(r#"{"fontWeight":1001}"#).is_err());
+        assert!(style(r#"{"fontWeight":450.5}"#).is_err());
+        assert!(style(r#"{"fontWeight":"heavy"}"#).is_err());
+    }
+
+    #[test]
+    fn rejects_unsupported_alignment_and_bad_line_height() {
+        assert!(style(r#"{"textAlign":"justify"}"#).is_err());
+        assert!(style(r#"{"fontStyle":"oblique"}"#).is_err());
+        assert!(style(r#"{"lineHeight":-4}"#).is_err());
+        assert!(style(r#"{"lineHeight":0}"#).is_err());
+    }
+
+    #[test]
+    fn round_trips_text_style() {
+        let s = style(r#"{"fontWeight":"bold","lineHeight":20,"textAlign":"end"}"#).unwrap();
+        let json = serde_json::to_string(&s).unwrap();
+        assert_eq!(
+            json,
+            r#"{"fontWeight":700,"lineHeight":20.0,"textAlign":"end"}"#
+        );
+    }
+
+    #[test]
+    fn shaping_vs_paint_only_changes() {
+        let base = style(r##"{"fontSize":14,"color":"#000000"}"##).unwrap();
+        let recolored =
+            style(r##"{"fontSize":14,"color":"#ff0000","textAlign":"center"}"##).unwrap();
+        let resized = style(r##"{"fontSize":16,"color":"#000000"}"##).unwrap();
+        assert!(!base.text_shaping_differs(&recolored));
+        assert!(base.text_shaping_differs(&resized));
+    }
 }

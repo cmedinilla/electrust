@@ -19,7 +19,7 @@ use crate::gpu::Gpu;
 
 /// How often to come back and pump JS while it has pending timers/promises.
 const JS_BUSY_POLL: Duration = Duration::from_millis(4);
-const BACKGROUND: Color = Color::from_rgb8(0xf4, 0xf5, 0xf7);
+pub(crate) const BACKGROUND: Color = Color::from_rgb8(0xf4, 0xf5, 0xf7);
 
 pub struct App {
     tokio: tokio::runtime::Runtime,

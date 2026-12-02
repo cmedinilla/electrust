@@ -1,6 +1,6 @@
 //! `electrust`: native desktop runtime for React apps without a WebView.
 //!
-//! Usage: `electrust [--headless] [path/to/app.js]` (default bundle:
+//! Usage: `electrust [--headless [--render-png <dir>]] [path/to/app.js]` (default bundle:
 //! `packages/app-ui/dist/app.js`, or `$ELECTRUST_BUNDLE`).
 //!
 //! Threading model (see ARCHITECTURE.md):
@@ -13,6 +13,7 @@
 mod app;
 mod gpu;
 mod headless;
+mod offscreen;
 
 use std::path::PathBuf;
 
@@ -39,6 +40,17 @@ fn main() -> anyhow::Result<()> {
         .position(|a| a == "--headless")
         .map(|i| args.remove(i))
         .is_some();
+    let render_png = match args.iter().position(|a| a == "--render-png") {
+        Some(i) if i + 1 < args.len() => {
+            args.remove(i);
+            Some(PathBuf::from(args.remove(i)))
+        }
+        Some(_) => anyhow::bail!("--render-png needs an output directory"),
+        None => None,
+    };
+    if render_png.is_some() && !headless {
+        anyhow::bail!("--render-png is only supported together with --headless");
+    }
     let bundle = args
         .into_iter()
         .next()
@@ -66,7 +78,7 @@ fn main() -> anyhow::Result<()> {
     tracing::info!("loaded JS bundle {}", bundle.display());
 
     if headless {
-        return headless::run(&tokio, &mut runtime);
+        return headless::run(&tokio, &mut runtime, render_png.as_deref());
     }
 
     let event_loop = EventLoop::new().context("failed to create the event loop")?;

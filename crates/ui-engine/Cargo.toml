@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 core-protocol.workspace = true
 taffy.workspace = true
+parley.workspace = true
 vello.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

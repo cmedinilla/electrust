@@ -49,7 +49,7 @@ Behavior is specified with [OpenSpec](https://github.com/Fission-AI/OpenSpec) in
 | `crates/core-protocol` | JS⇄Rust contract types (`UiCommand`, `UiEvent`, `Style`) | Depend on anything but `serde`/`thiserror` |
 | `crates/ui-engine` | `SceneTree`, Taffy sync, hit-testing, `vello::Scene` encoding | Know about V8, winit or the GPU device |
 | `crates/js-runtime` | `JsRuntime`, ops, `bootstrap.js`, bundle loading, `tick()`, `dispatch_event()` | Know about Taffy, Vello or winit |
-| `crates/app-shell` | Window, GPU (`gpu.rs`), event loop (`app.rs`), `--headless` | Contain layout or protocol logic |
+| `crates/app-shell` | Window, GPU (`gpu.rs`), event loop (`app.rs`), `--headless`, `--render-png` (`offscreen.rs`) | Contain layout or protocol logic |
 | `packages/react-renderer` | `HostConfig`, batching, event routing, JSX runtime | Call `Deno.*` outside `bridge.ts` |
 | `packages/app-ui` | Example app | Use DOM/Node APIs |
 
@@ -105,7 +105,7 @@ Behavior is specified with [OpenSpec](https://github.com/Fission-AI/OpenSpec) in
 ## Pinned versions
 
 deno_core 0.413 · winit 0.30 · taffy 0.16 · vello 0.12 (wgpu 30) · React 19.3 ·
-react-reconciler 0.34 · Vite 8 · TypeScript 7 · Rust ≥ 1.91.
+react-reconciler 0.34 · Vite 8 · TypeScript 7 · parley 0.14 · Rust ≥ 1.96.
 Before a major bump, check the real API in `~/.cargo/registry/src/` or
 `node_modules/@types/*`. These libraries change often and online docs tend to lag behind.
 

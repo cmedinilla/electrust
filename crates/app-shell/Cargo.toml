@@ -17,6 +17,7 @@ ui-engine.workspace = true
 winit.workspace = true
 vello.workspace = true
 pollster.workspace = true
+png.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
 tracing.workspace = true

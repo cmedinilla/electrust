@@ -1,0 +1,17 @@
+[package]
+name = "ui-engine"
+description = "Retained-mode scene tree, Taffy layout, hit-testing and Vello scene building."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+core-protocol.workspace = true
+taffy.workspace = true
+vello.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

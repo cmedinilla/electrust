@@ -1,0 +1,30 @@
+{
+  "name": "@electrust/react-renderer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "React custom renderer that batches host mutations into Electrust's native UI engine.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./jsx-runtime": "./src/jsx-runtime.ts",
+    "./jsx-dev-runtime": "./src/jsx-dev-runtime.ts"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "react": "^19.3.0"
+  },
+  "dependencies": {
+    "react-reconciler": "^0.34.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-reconciler": "^0.34.1",
+    "react": "^19.3.1",
+    "typescript": "^7.0.2"
+  }
+}

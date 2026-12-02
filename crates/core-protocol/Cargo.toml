@@ -1,0 +1,14 @@
+[package]
+name = "core-protocol"
+description = "Shared types between the JS runtime and the UI engine: UI mutation commands and UI events."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

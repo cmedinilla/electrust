@@ -1,0 +1,25 @@
+//! # ui-engine
+//!
+//! Native, retained-mode representation of the UI produced by React.
+//!
+//! Responsibilities (and nothing else):
+//! 1. Apply [`core_protocol::UiBatch`]es to a scene tree ([`SceneTree`]).
+//! 2. Mirror that tree into a [`taffy::TaffyTree`] and compute layout.
+//! 3. Answer spatial queries (hit-testing) against the computed layout.
+//! 4. Encode the tree into a [`vello::Scene`] (pure CPU-side encoding; the actual GPU
+//!    submission is owned by `app-shell`).
+//!
+//! It knows nothing about V8, windows or event loops.
+
+mod error;
+mod hit_test;
+mod layout;
+mod paint;
+mod scene_tree;
+mod text;
+
+pub use error::EngineError;
+pub use layout::{LayoutRect, Viewport};
+pub use scene_tree::{Node, SceneTree};
+
+pub use vello;

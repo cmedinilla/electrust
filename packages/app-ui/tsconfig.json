@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Our JSX namespace: only <box> and <text> are valid intrinsic elements.
+    "jsxImportSource": "@electrust/react-renderer"
+  },
+  "include": ["src"]
+}

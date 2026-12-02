@@ -1,0 +1,18 @@
+[package]
+name = "js-runtime"
+description = "Embedded V8 (deno_core) runtime: UI ops extension, event loop pumping and bundle loading."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+core-protocol.workspace = true
+deno_core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

@@ -1,0 +1,5 @@
+packages:
+  - "packages/*"
+minimumReleaseAgeExclude:
+  - "@vitejs/plugin-react@6.3.1"
+  - vite@8.4.1

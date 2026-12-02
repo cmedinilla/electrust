@@ -1,0 +1,23 @@
+[package]
+name = "app-shell"
+description = "Binary entry point: winit event loop, Vello/WGPU surface and JS runtime coordination."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "electrust"
+path = "src/main.rs"
+
+[dependencies]
+core-protocol.workspace = true
+js-runtime.workspace = true
+ui-engine.workspace = true
+winit.workspace = true
+vello.workspace = true
+pollster.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

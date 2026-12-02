@@ -1,0 +1,21 @@
+{
+  "name": "electrust",
+  "private": true,
+  "description": "Native desktop runtime for React apps: V8 (deno_core) + Taffy + Vello/WGPU, no WebView.",
+  "packageManager": "pnpm@12.8.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck",
+    "dev": "pnpm --filter @electrust/app-ui run dev",
+    "start": "pnpm build && cargo run -p app-shell",
+    "start:debug": "pnpm build && ELECTRUST_DUMP_TREE=1 cargo run -p app-shell",
+    "smoke": "pnpm build && cargo run -p app-shell -- --headless",
+    "check": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm typecheck"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

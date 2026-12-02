@@ -1,0 +1,175 @@
+//! # core-protocol
+//!
+//! The contract between the JavaScript world (React custom renderer running inside
+//! V8) and the native world (scene tree, layout, GPU renderer).
+//!
+//! This crate is intentionally dependency-light: it only knows about `serde`. It must
+//! never depend on `deno_core`, `taffy`, `vello` or `winit`, so both sides of the bridge
+//! can evolve independently.
+//!
+//! * JS → Rust: a [`UiBatch`] (`Vec<UiCommand>`) produced once per React commit.
+//! * Rust → JS: [`UiEvent`]s produced by hit-testing native input.
+//!
+//! The TypeScript mirror of these types lives in
+//! `packages/react-renderer/src/protocol.ts` and **must be kept in sync**.
+
+mod style;
+
+pub use style::{
+    AlignItems, Color, ColorParseError, Dimension, DimensionParseError, Edges, FlexDirection,
+    JustifyContent, Style,
+};
+
+use serde::{Deserialize, Serialize};
+
+/// Identifier of a node in the retained scene tree.
+///
+/// Allocated by the JS side (monotonic counter). [`ROOT_NODE_ID`] is reserved for the
+/// window's root container, which always exists natively.
+pub type NodeId = u32;
+
+/// The node id of the implicit root container (the window content area).
+pub const ROOT_NODE_ID: NodeId = 0;
+
+/// Kind of a host node. Maps 1:1 to the JSX intrinsic elements of the renderer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NodeKind {
+    /// `<box>`: a flex/grid container with background, border radius, etc.
+    Box,
+    /// `<text>`: a text container. Its children are [`NodeKind::RawText`] nodes.
+    Text,
+    /// A raw string child created by React's `createTextInstance`.
+    RawText,
+}
+
+/// Event types a node may subscribe to. Only listeners that are actually registered in
+/// JS are announced to Rust, so hit-testing can skip non-interactive nodes cheaply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EventKind {
+    Click,
+    PointerDown,
+    PointerUp,
+    PointerEnter,
+    PointerLeave,
+}
+
+/// Serializable props of a host node. Function props (event handlers) never cross the
+/// bridge: they stay in JS and only their presence is announced through `listeners`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Props {
+    pub style: Style,
+    pub listeners: Vec<EventKind>,
+    /// Optional stable test/debug identifier (`testID` in JSX).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_id: Option<String>,
+}
+
+/// A single mutation of the retained scene tree.
+///
+/// The wire format is an internally tagged JSON-like object, e.g.
+/// `{ "op": "appendChild", "parent": 0, "child": 3 }`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum UiCommand {
+    /// Create a detached node. It becomes visible once appended to an attached parent.
+    CreateNode {
+        id: NodeId,
+        kind: NodeKind,
+        #[serde(default)]
+        props: Props,
+    },
+    /// Replace the props of a node (React 19 `commitUpdate` hands us the full new props).
+    UpdateProps { id: NodeId, props: Props },
+    /// Append `child` as the last child of `parent` (moving it if already attached).
+    AppendChild { parent: NodeId, child: NodeId },
+    /// Insert `child` into `parent` right before `before`.
+    InsertBefore {
+        parent: NodeId,
+        child: NodeId,
+        before: NodeId,
+    },
+    /// Detach `child` from `parent` and destroy its whole subtree.
+    RemoveChild { parent: NodeId, child: NodeId },
+    /// Set the content of a [`NodeKind::RawText`] node.
+    SetText { id: NodeId, text: String },
+}
+
+/// One React commit worth of mutations, applied atomically by the UI engine.
+pub type UiBatch = Vec<UiCommand>;
+
+/// Pointer button, following the DOM `MouseEvent.button` numbering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PointerButton {
+    Primary,
+    Secondary,
+    Auxiliary,
+}
+
+/// Native → JS event, produced after hit-testing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiEvent {
+    /// The deepest node under the pointer that listens to `kind`.
+    pub target: NodeId,
+    pub kind: EventKind,
+    /// Pointer position in logical pixels, relative to the window.
+    pub x: f32,
+    pub y: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub button: Option<PointerButton>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deserializes_batch_from_js_shape() {
+        let json = r##"[
+            { "op": "createNode", "id": 1, "kind": "box",
+              "props": { "style": { "width": 100, "height": "50%", "backgroundColor": "#ff0000",
+                                    "padding": 8, "borderRadius": 6 },
+                         "listeners": ["click"] } },
+            { "op": "createNode", "id": 2, "kind": "rawText" },
+            { "op": "setText", "id": 2, "text": "hello" },
+            { "op": "appendChild", "parent": 1, "child": 2 },
+            { "op": "appendChild", "parent": 0, "child": 1 },
+            { "op": "insertBefore", "parent": 0, "child": 3, "before": 1 },
+            { "op": "removeChild", "parent": 0, "child": 3 }
+        ]"##;
+        let batch: UiBatch = serde_json::from_str(json).expect("valid batch");
+        assert_eq!(batch.len(), 7);
+        match &batch[0] {
+            UiCommand::CreateNode { id, kind, props } => {
+                assert_eq!(*id, 1);
+                assert_eq!(*kind, NodeKind::Box);
+                assert_eq!(props.style.width, Some(Dimension::Points(100.0)));
+                assert_eq!(props.style.height, Some(Dimension::Percent(0.5)));
+                assert_eq!(props.style.background_color, Some(Color::rgb(255, 0, 0)));
+                assert_eq!(props.style.padding, Some(Edges::all(8.0)));
+                assert_eq!(props.listeners, vec![EventKind::Click]);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn serializes_event_for_js() {
+        let ev = UiEvent {
+            target: 4,
+            kind: EventKind::Click,
+            x: 1.0,
+            y: 2.0,
+            button: Some(PointerButton::Primary),
+        };
+        let json = serde_json::to_string(&ev).unwrap();
+        assert_eq!(
+            json,
+            r#"{"target":4,"kind":"click","x":1.0,"y":2.0,"button":"primary"}"#
+        );
+    }
+}

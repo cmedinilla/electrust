@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/app-shell",
+    "crates/js-runtime",
+    "crates/ui-engine",
+    "crates/core-protocol",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# Internal crates
+core-protocol = { path = "crates/core-protocol" }
+js-runtime = { path = "crates/js-runtime" }
+ui-engine = { path = "crates/ui-engine" }
+
+# JS runtime
+deno_core = "0.413"
+
+# Windowing / GPU
+winit = "0.30"
+vello = "0.12"          # re-exports `vello::wgpu`; we never depend on wgpu directly to avoid version skew
+pollster = "1"
+
+# Layout
+taffy = "0.16"
+
+# Async / infra
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.dev.package."*"]
+# Dependencies (V8 glue, vello shaders, taffy) are far faster with optimizations on.
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

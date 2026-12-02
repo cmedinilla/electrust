@@ -1,16 +1,19 @@
 # CLAUDE.md
 
-Las instrucciones del proyecto están en `AGENTS.md` (fuente única, compartida con otros agentes):
+Project instructions live in `AGENTS.md`, the single source shared with other agents:
 
 @AGENTS.md
 
-## Notas específicas para Claude Code
+## Claude Code notes
 
-- Lee `ARCHITECTURE.md` antes de cambios que crucen crates o la frontera JS⇄Rust.
-- Verifica con `pnpm check && pnpm smoke`. No abras la ventana (`cargo run -p app-shell`)
-  para validar: `--headless` cubre el mismo pipeline sin GPU y termina solo.
-- La primera compilación de `js-runtime` tarda (descarga y enlaza V8). Usa timeouts
-  largos y no la canceles pensando que se ha colgado.
-- Si una API de deno_core, Taffy, Vello o wgpu no compila como esperabas, consulta el
-  código fuente en `~/.cargo/registry/src/*/<crate>-<versión>/` en lugar de suponer.
-- No modifiques `Cargo.lock` ni `pnpm-lock.yaml` a mano.
+- Write all documentation, code and comments in English, even when the conversation is in another language.
+- Read `ARCHITECTURE.md` and the relevant `openspec/specs/*/spec.md` before changes that span crates or the JS⇄Rust boundary.
+- For new features or behavior changes, use the OpenSpec skills (`/openspec-propose`, `/openspec-apply-change`, `/openspec-archive-change`) installed in `.claude/skills/`.
+- Verify with `pnpm check && pnpm smoke`. Do not open the window
+  (`cargo run -p app-shell`) to validate: `--headless` covers the same pipeline without
+  a GPU and exits on its own.
+- The first `js-runtime` build is slow because it downloads and links V8. Use long
+  timeouts and don't cancel it on the assumption that it hung.
+- If a deno_core, Taffy, Vello or wgpu API doesn't compile as expected, read the source
+  in `~/.cargo/registry/src/*/<crate>-<version>/` rather than guessing.
+- Never hand-edit `Cargo.lock` or `pnpm-lock.yaml`.

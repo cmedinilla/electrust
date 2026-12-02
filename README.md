@@ -1,10 +1,10 @@
 # Electrust
 
-Runtime de escritorio ligero para apps **React + TypeScript**, sin Chromium ni WebView.
+A lightweight desktop runtime for **React + TypeScript** apps, with no Chromium and no WebView.
 
-- **JS:** el bundle de Vite corre en un isolate **V8** embebido en Rust (`deno_core`).
-- **Layout:** **Taffy** (Flexbox; Grid en camino).
-- **Render:** directo a GPU con **Vello / WGPU** en una ventana nativa **winit**.
+- **JS:** the Vite bundle runs in a **V8** isolate embedded in Rust (`deno_core`).
+- **Layout:** **Taffy** (Flexbox; Grid coming).
+- **Rendering:** straight to the GPU with **Vello / WGPU** in a native **winit** window.
 
 ```tsx
 import { useState } from "react";
@@ -23,78 +23,84 @@ export function App() {
 }
 ```
 
-> **Estado:** pre-alpha (Fase 1 completa). El texto aún se renderiza como barras
-> *placeholder* hasta la Fase 3. Ver [`TASKS.md`](./TASKS.md).
+> **Status:** pre-alpha (Phase 1 complete). Until Phase 3, text renders as placeholder
+> bars instead of glyphs. See [`TASKS.md`](./TASKS.md).
 
-## Requisitos
+## Requirements
 
-| Herramienta | Versión |
+| Tool | Version |
 |---|---|
-| Rust | ≥ 1.91 (probado con 1.100.1) |
+| Rust | ≥ 1.91 (tested with 1.100.1) |
 | Node.js | ≥ 22 |
 | pnpm | 12.x |
 
-La primera compilación descarga el binario estático precompilado de V8 (unos 100 MB).
+The first build downloads V8's prebuilt static library (about 100 MB).
 
-## Inicio rápido
+## Quick start
 
 ```bash
 pnpm install
-pnpm start          # build del bundle + abre la ventana
+pnpm start          # builds the bundle and opens the window
 ```
 
-| Comando | Qué hace |
+| Command | What it does |
 |---|---|
-| `pnpm build` | Compila `packages/app-ui` → `packages/app-ui/dist/app.js` |
+| `pnpm build` | Builds `packages/app-ui` → `packages/app-ui/dist/app.js` |
 | `pnpm start` | Build + `cargo run -p app-shell` |
-| `pnpm start:debug` | Igual, imprimiendo el árbol de escena en cada cambio |
-| `pnpm smoke` | Prueba end-to-end **sin ventana ni GPU** (`electrust --headless`) |
-| `pnpm dev` | `vite build --watch` (el hot reload nativo llega en la Fase 5) |
-| `pnpm check` | `fmt` + `clippy -D warnings` + `cargo test` + `tsc` |
+| `pnpm start:debug` | Same, printing the scene tree on every change |
+| `pnpm smoke` | End-to-end test **with no window and no GPU** (`electrust --headless`) |
+| `pnpm dev` | `vite build --watch` (native hot reload arrives in Phase 5) |
+| `pnpm check` | `fmt` + `clippy -D warnings` + `cargo test` + `tsc` + spec validation |
+| `pnpm spec` | Lists the OpenSpec capability specs |
 
-El binario acepta otro bundle: `cargo run -p app-shell -- path/to/app.js` o
-`ELECTRUST_BUNDLE=path/to/app.js`. Para más logs: `RUST_LOG=debug` (incluye `console.*` de JS).
+To run a different bundle: `cargo run -p app-shell -- path/to/app.js` or
+`ELECTRUST_BUNDLE=path/to/app.js`. For more logs, set `RUST_LOG=debug` (this includes JS `console.*` output).
 
-## Estructura
+## Layout
 
 ```text
 crates/
-  core-protocol/   Contrato JS⇄Rust: UiCommand, UiEvent, Style (solo serde)
-  js-runtime/      deno_core: extensión `electrust_ui`, op_commit_ui_batch, bootstrap JS
-  ui-engine/       Árbol de escena retenido, Taffy, hit-testing, codificación Vello
-  app-shell/       Binario `electrust`: winit + WGPU + orquestación del event loop
+  core-protocol/   JS⇄Rust contract: UiCommand, UiEvent, Style (serde only)
+  js-runtime/      deno_core: `electrust_ui` extension, op_commit_ui_batch, JS bootstrap
+  ui-engine/       Retained scene tree, Taffy, hit-testing, Vello encoding
+  app-shell/       `electrust` binary: winit + WGPU + event loop orchestration
 packages/
-  react-renderer/  HostConfig de react-reconciler + runtime JSX (<box>, <text>)
-  app-ui/          App de ejemplo (contador) empaquetada con Vite
+  react-renderer/  react-reconciler HostConfig + JSX runtime (<box>, <text>)
+  app-ui/          Example app (counter) bundled with Vite
+openspec/
+  specs/           Behavior specs per capability (source of truth for "what")
+  changes/         Proposed changes (proposal, delta specs, design, tasks)
 ```
 
-## Cómo funciona (en una línea)
+## How it works
 
-React acumula las mutaciones de cada commit y las envía a Rust en **una sola llamada**
-(`op_commit_ui_batch`). Rust actualiza el árbol, recalcula el layout con Taffy, pinta
-con Vello y devuelve los clics a React como eventos ya resueltos por hit-testing.
+React collects the mutations of each commit and sends them to Rust in **one call**
+(`op_commit_ui_batch`). Rust updates its scene tree, recomputes layout with Taffy and
+paints with Vello. Clicks go back to React as events whose target was found by hit-testing.
 
-Detalles, decisiones de diseño y modelo de threading: [`ARCHITECTURE.md`](./ARCHITECTURE.md).
+Details, design decisions and the threading model are in [`ARCHITECTURE.md`](./ARCHITECTURE.md).
+The expected behavior of each part is specified in [`openspec/specs/`](./openspec/specs/).
 
-## Elementos disponibles
+## Available elements
 
-| Elemento | Props |
+| Element | Props |
 |---|---|
 | `<box>` | `style`, `testID`, `onClick`, `onPointerDown`, `onPointerUp`, `onPointerEnter`, `onPointerLeave` |
-| `<text>` | Lo mismo que `<box>`; sus hijos son strings/números |
+| `<text>` | Same as `<box>`; children are strings/numbers |
 
-`style` admite: `width`, `height`, `minWidth`, `minHeight`, `flexDirection`, `flexGrow`,
+`style` supports: `width`, `height`, `minWidth`, `minHeight`, `flexDirection`, `flexGrow`,
 `flexShrink`, `alignItems`, `justifyContent`, `gap`, `padding`, `margin`,
 `backgroundColor`, `borderRadius`, `borderWidth`, `borderColor`, `opacity`, `color`,
-`fontSize`. Las dimensiones aceptan números (px lógicos), `"50%"` o `"auto"`; los colores, `#rgb`, `#rrggbb` o `#rrggbbaa`.
+`fontSize`. Dimensions take numbers (logical px), `"50%"` or `"auto"`. Colors take `#rgb`, `#rrggbb` or `#rrggbbaa`.
 
-No hay DOM: `<div>` y las APIs del navegador dan error de compilación.
+There is no DOM: `<div>` and browser APIs fail to compile.
 
-## Contribuir
+## Contributing
 
-Lee [`AGENTS.md`](./AGENTS.md) (convenciones e invariantes del proyecto) y ejecuta
-`pnpm check && pnpm smoke` antes de abrir un PR.
+Changes in behavior follow the [OpenSpec](https://github.com/Fission-AI/OpenSpec) workflow
+(propose → apply → archive). Read [`AGENTS.md`](./AGENTS.md) for the project's conventions and invariants, and run
+`pnpm check && pnpm smoke` before opening a PR.
 
-## Licencia
+## License
 
 MIT OR Apache-2.0.

@@ -1,118 +1,118 @@
-# Electrust: roadmap
+# Electrust roadmap
 
-Leyenda: `- [x]` hecho en el scaffolding inicial · `- [ ]` pendiente.
-Cada fase termina con un **criterio de salida** verificable.
+Legend: `- [x]` done in the initial scaffolding · `- [ ]` pending.
+Each phase ends with a verifiable **exit criterion**.
 
 ---
 
-## Fase 1: Fundación y pipeline de comandos (MVP "Hello Box")
+## Phase 1: Foundation and command pipeline (MVP "Hello Box")
 
-**Objetivo:** el workspace compila, se abre una ventana, el bundle JS corre en deno_core
-y un batch de nodos llega desde React al `ui-engine`.
+**Goal:** the workspace builds, a window opens, the JS bundle runs in deno_core, and
+React sends a batch of nodes to `ui-engine`.
 
-- [x] Cargo workspace (`app-shell`, `js-runtime`, `ui-engine`, `core-protocol`) con dependencias centralizadas
-- [x] pnpm workspace (`react-renderer`, `app-ui`) + `tsconfig.base.json` estricto, sin tipos DOM
+- [x] Cargo workspace (`app-shell`, `js-runtime`, `ui-engine`, `core-protocol`) with centralized dependencies
+- [x] pnpm workspace (`react-renderer`, `app-ui`) + strict `tsconfig.base.json` without DOM types
 - [x] `core-protocol`: `UiCommand` (`createNode`, `updateProps`, `appendChild`, `insertBefore`, `removeChild`, `setText`), `UiEvent`, `Style`
-- [x] Tests que fijan el formato de cable JSON ⇄ Rust
-- [x] `js-runtime`: extensión `electrust_ui` con `#[op2] op_commit_ui_batch` (un cruce por commit)
-- [x] Bootstrap JS: `console`, `setTimeout`/`setInterval`, `performance.now`, `__electrust.onEvent`
-- [x] Carga de bundle ES autocontenido (`load_main_es_module_from_code`)
-- [x] `react-renderer`: `HostConfig` en modo mutación para `<box>`/`<text>`, batching en `resetAfterCommit`
-- [x] Runtime JSX propio (`jsxImportSource`) con namespace `JSX` exclusivo de Electrust
-- [x] `app-ui`: build de Vite en modo librería → `dist/app.js`
-- [x] `app-shell`: ventana winit 0.30 (`ApplicationHandler`) + bucle JS no bloqueante en Tokio current-thread
-- [x] Modo `--headless` (smoke test end-to-end sin GPU)
-- [ ] CI (GitHub Actions): `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `pnpm typecheck`, `pnpm build`, `electrust --headless` en macOS/Linux/Windows
-- [ ] Cachear el binario de V8 (`RUSTY_V8_ARCHIVE`/`sccache`) en CI
-- [ ] GC de nodos nativos *detached* creados en renders descartados (concurrent mode / Suspense)
-- [ ] Soporte de múltiples raíces / ventanas (`Container` por ventana en lugar de `activeContainer` global)
-- [ ] Tests unitarios del `HostConfig` con un `NativeBridge` falso (vitest)
-- [ ] Mapear stack traces de JS con el sourcemap de Vite
+- [x] Tests pinning the JSON ⇄ Rust wire format
+- [x] `js-runtime`: `electrust_ui` extension with `#[op2] op_commit_ui_batch` (one crossing per commit)
+- [x] JS bootstrap: `console`, `setTimeout`/`setInterval`, `performance.now`, `__electrust.onEvent`
+- [x] Loading a self-contained ES bundle (`load_main_es_module_from_code`)
+- [x] `react-renderer`: mutation-mode `HostConfig` for `<box>`/`<text>`, batched in `resetAfterCommit`
+- [x] Custom JSX runtime (`jsxImportSource`) with an Electrust-only `JSX` namespace
+- [x] `app-ui`: Vite library-mode build → `dist/app.js`
+- [x] `app-shell`: winit 0.30 window (`ApplicationHandler`) + non-blocking JS loop on a current-thread Tokio runtime
+- [x] `--headless` mode (end-to-end smoke test without a GPU)
+- [ ] CI (GitHub Actions) on macOS/Linux/Windows: `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `pnpm typecheck`, `pnpm build`, `electrust --headless`
+- [ ] Cache the V8 binary (`RUSTY_V8_ARCHIVE`/`sccache`) in CI
+- [ ] GC native *detached* nodes created by discarded renders (concurrent mode / Suspense)
+- [ ] Multiple roots / windows (a `Container` per window instead of the global `activeContainer`)
+- [ ] `HostConfig` unit tests with a fake `NativeBridge` (vitest)
+- [ ] Map JS stack traces through the Vite sourcemap
 
-**Criterio de salida:** `pnpm build && cargo run -p app-shell -- --headless` imprime el árbol y termina con `OK`.
-
----
-
-## Fase 2: Layout engine y renderizado 2D en GPU
-
-**Objetivo:** el árbol se sincroniza con Taffy y se dibuja con Vello de forma incremental y fiel.
-
-- [x] Espejo `SceneTree` ⇄ `TaffyTree` (crear, insertar, mover, eliminar subárboles)
-- [x] Traducción `core_protocol::Style` → `taffy::Style` (size, min-size, padding, margin, gap, flex, align/justify)
-- [x] Rects absolutos en coordenadas de ventana (px lógicos) + escalado DPI en el pintado
-- [x] Rectángulos con `borderRadius`, `backgroundColor`, `borderWidth`/`borderColor` en Vello
-- [x] Relayout solo cuando hay cambios o cambia el viewport (`generation`, `layout_dirty`)
-- [ ] Opacidad real con `push_layer` (hoy se multiplica en el alpha de cada color)
-- [ ] `overflow: hidden` / clipping con capas de Vello y radios
-- [ ] Scroll containers (`overflow: scroll`) con offsets de Taffy
-- [ ] CSS Grid (`display: grid`, `gridTemplateColumns`, ...) en el protocolo
-- [ ] `position: absolute`, `inset`, `zIndex` (orden de pintado ≠ orden del árbol)
-- [ ] `display: none` (y usarlo en `hideInstance` en lugar de opacity 0)
-- [ ] Radios por esquina, sombras (`boxShadow` con blur de Vello), gradientes
-- [ ] Damage tracking: re-codificar solo los subárboles sucios (`Scene` por nodo + `append`)
-- [ ] Benchmarks (`criterion`): `apply_batch` + layout de 10k nodos
-- [ ] Manejo de `device lost` y recreación de superficie
-
-**Criterio de salida:** una pantalla de 1.000 nodos se redimensiona a 60 fps sin artefactos.
+**Exit criterion:** `pnpm build && cargo run -p app-shell -- --headless` prints the tree and ends with `OK`.
 
 ---
 
-## Fase 3: Tipografía y texto
+## Phase 2: Layout engine and 2D GPU rendering
 
-**Objetivo:** texto real, medido y rasterizado en GPU.
+**Goal:** the tree stays in sync with Taffy and is drawn with Vello, incrementally and faithfully.
 
-- [ ] Integrar `parley` (preferido, mismo ecosistema Linebender que Vello) o `cosmic-text`
-- [ ] Sustituir `ui-engine/src/text.rs` por shaping real como `measure_function` de Taffy
-- [ ] Componer los *runs* hijos de `<text>` en un único párrafo (rich text inline) en lugar de flex-row
-- [ ] Dibujar glifos con `Scene::draw_glyphs` (fuentes del sistema vía `fontique`)
-- [ ] Propiedades: `fontFamily`, `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `color`
-- [ ] Herencia de estilos de texto de `<text>` anidados
-- [ ] Caché de layouts de párrafo por (texto, estilo, ancho máximo)
-- [ ] Carga de fuentes empaquetadas (`@font-face` equivalente en el protocolo)
-- [ ] Emoji / fallback de fuentes / BiDi / CJK
-- [ ] Selección de texto y caret (base para `<input>`)
+- [x] `SceneTree` ⇄ `TaffyTree` mirror (create, insert, move, remove subtrees)
+- [x] `core_protocol::Style` → `taffy::Style` translation (size, min-size, padding, margin, gap, flex, align/justify)
+- [x] Absolute rects in window coordinates (logical px) + DPI scaling at paint time
+- [x] Rectangles with `borderRadius`, `backgroundColor`, `borderWidth`/`borderColor` in Vello
+- [x] Re-layout only when something changed or the viewport changed (`generation`, `layout_dirty`)
+- [ ] Real opacity with `push_layer` (today it is multiplied into each color's alpha)
+- [ ] `overflow: hidden` / clipping with Vello layers and radii
+- [ ] Scroll containers (`overflow: scroll`) with Taffy offsets
+- [ ] CSS Grid (`display: grid`, `gridTemplateColumns`, ...) in the protocol
+- [ ] `position: absolute`, `inset`, `zIndex` (paint order ≠ tree order)
+- [ ] `display: none` (and use it in `hideInstance` instead of opacity 0)
+- [ ] Per-corner radii, shadows (`boxShadow` with Vello blur), gradients
+- [ ] Damage tracking: re-encode only dirty subtrees (a `Scene` per node + `append`)
+- [ ] Benchmarks (`criterion`): `apply_batch` + layout of 10k nodes
+- [ ] Handle `device lost` and surface re-creation
 
-**Criterio de salida:** el contador muestra "Clicks: N" con glifos nítidos en pantallas HiDPI y el layout coincide con la medición.
-
----
-
-## Fase 4: Sistema de eventos e interactividad (hit-testing)
-
-**Objetivo:** modelo de eventos completo y predecible, al estilo DOM/React Native.
-
-- [x] Hit-testing espacial sobre los rects de Taffy (orden de pintado, hijos de atrás hacia delante)
-- [x] `click`, `pointerDown`, `pointerUp`, `pointerEnter`, `pointerLeave` desde winit
-- [x] Despacho a handlers React con prioridad *discrete* + `flushSyncWork`
-- [ ] Bubbling y capture (`onClickCapture`, `stopPropagation`, `preventDefault`) en JS a partir del hit path
-- [ ] Guardar un `v8::Global<v8::Function>` del dispatcher en lugar de `execute_script` por evento
-- [ ] `pointerMove` con *coalescing* por frame y prioridad *continuous*
-- [ ] Rueda / trackpad → scroll containers
-- [ ] Teclado: `keyDown`/`keyUp`, IME (`WindowEvent::Ime`), foco y `tabIndex`
-- [ ] Cursores (`cursor: pointer`) vía `Window::set_cursor`
-- [ ] Hit-testing respetando `borderRadius`, clipping y `pointerEvents: none`
-- [ ] Índice espacial (grid uniforme o R-tree) para árboles grandes
-- [ ] Gestos: doble clic, arrastre, captura de puntero
-
-**Criterio de salida:** un formulario con botones, foco por teclado y lista con scroll funciona sin acceder a ninguna API del DOM.
+**Exit criterion:** a 1,000-node screen resizes at 60 fps without artifacts.
 
 ---
 
-## Fase 5: Developer Experience (DX) y producción
+## Phase 3: Typography and text
 
-**Objetivo:** ciclo de desarrollo rápido y binarios distribuibles.
+**Goal:** real text, measured and rasterized on the GPU.
 
-- [ ] Hot reload: `vite build --watch` + watcher en Rust (`notify`) que recrea el `JsRuntime` y reaplica el árbol
-- [ ] React Fast Refresh real: servidor de Vite + module loader HTTP en deno_core (`ModuleLoader` propio)
-- [ ] Overlay de errores nativo (errores de JS/batch pintados en la ventana)
-- [ ] Integración con React DevTools (backend por WebSocket)
-- [ ] Empaquetado del bundle y assets en el binario (`include_bytes!` / `build.rs`)
-- [ ] Snapshot de V8 (`JsRuntimeForSnapshot`) con React precargado para arranque < 100 ms
-- [ ] V8 en hilo dedicado + `EventLoopProxy` (el pintado nunca espera a JS)
-- [ ] Accesibilidad con `accesskit` + `accesskit_winit` (roles, labels, árbol a partir del `SceneTree`)
-- [ ] APIs nativas vía ops: diálogos de archivo, portapapeles, menús, bandeja, notificaciones
-- [ ] Modelo de permisos/capacidades para las ops expuestas a JS
-- [ ] CLI `create-electrust-app` + plantillas
-- [ ] Firma y notarización (macOS), MSI/MSIX (Windows), AppImage/deb (Linux)
-- [ ] Medición del binario final y del consumo de memoria frente a Electron/Tauri
+- [ ] Integrate `parley` (preferred, same Linebender ecosystem as Vello) or `cosmic-text`
+- [ ] Replace `ui-engine/src/text.rs` with real shaping as Taffy's `measure_function`
+- [ ] Compose the child *runs* of `<text>` into a single paragraph (inline rich text) instead of a flex row
+- [ ] Draw glyphs with `Scene::draw_glyphs` (system fonts via `fontique`)
+- [ ] Properties: `fontFamily`, `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `color`
+- [ ] Text style inheritance through nested `<text>`
+- [ ] Paragraph layout cache keyed by (text, style, max width)
+- [ ] Loading bundled fonts (an `@font-face` equivalent in the protocol)
+- [ ] Emoji / font fallback / BiDi / CJK
+- [ ] Text selection and caret (groundwork for `<input>`)
 
-**Criterio de salida:** `pnpm dev` refleja cambios de TSX en la ventana en menos de 1 s, y `pnpm release` produce un binario firmado de un solo archivo.
+**Exit criterion:** the counter shows "Clicks: N" with crisp glyphs on HiDPI screens and layout matches measurement.
+
+---
+
+## Phase 4: Event system and interactivity (hit-testing)
+
+**Goal:** a complete, predictable event model in the style of the DOM / React Native.
+
+- [x] Spatial hit-testing over Taffy rects (paint order, children searched back to front)
+- [x] `click`, `pointerDown`, `pointerUp`, `pointerEnter`, `pointerLeave` from winit
+- [x] Dispatch to React handlers at *discrete* priority + `flushSyncWork`
+- [ ] Bubbling and capture (`onClickCapture`, `stopPropagation`, `preventDefault`) in JS from the hit path
+- [ ] Keep a `v8::Global<v8::Function>` to the dispatcher instead of one `execute_script` per event
+- [ ] `pointerMove` with per-frame *coalescing* and *continuous* priority
+- [ ] Mouse wheel / trackpad → scroll containers
+- [ ] Keyboard: `keyDown`/`keyUp`, IME (`WindowEvent::Ime`), focus and `tabIndex`
+- [ ] Cursors (`cursor: pointer`) via `Window::set_cursor`
+- [ ] Hit-testing that respects `borderRadius`, clipping and `pointerEvents: none`
+- [ ] Spatial index (uniform grid or R-tree) for large trees
+- [ ] Gestures: double click, drag, pointer capture
+
+**Exit criterion:** a form with buttons, keyboard focus and a scrolling list works without any DOM API.
+
+---
+
+## Phase 5: Developer experience (DX) and production
+
+**Goal:** a fast development loop and distributable binaries.
+
+- [ ] Hot reload: `vite build --watch` + a Rust watcher (`notify`) that recreates the `JsRuntime` and reapplies the tree
+- [ ] Real React Fast Refresh: Vite server + HTTP module loader in deno_core (custom `ModuleLoader`)
+- [ ] Native error overlay (JS/batch errors painted in the window)
+- [ ] React DevTools integration (WebSocket backend)
+- [ ] Embed the bundle and assets in the binary (`include_bytes!` / `build.rs`)
+- [ ] V8 snapshot (`JsRuntimeForSnapshot`) with React preloaded for < 100 ms startup
+- [ ] V8 on a dedicated thread + `EventLoopProxy` (painting never waits on JS)
+- [ ] Accessibility with `accesskit` + `accesskit_winit` (roles, labels, tree derived from the `SceneTree`)
+- [ ] Native APIs via ops: file dialogs, clipboard, menus, tray, notifications
+- [ ] Permission/capability model for ops exposed to JS
+- [ ] `create-electrust-app` CLI + templates
+- [ ] Signing and notarization (macOS), MSI/MSIX (Windows), AppImage/deb (Linux)
+- [ ] Measure final binary size and memory use against Electron/Tauri
+
+**Exit criterion:** `pnpm dev` reflects TSX changes in the window in under 1 s, and `pnpm release` produces a signed single-file binary.

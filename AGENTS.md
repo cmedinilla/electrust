@@ -1,100 +1,116 @@
 # AGENTS.md
 
-Guía para agentes de código (y personas) que trabajen en este repositorio.
-Contexto de producto: [`README.md`](./README.md) · Diseño: [`ARCHITECTURE.md`](./ARCHITECTURE.md) · Backlog: [`TASKS.md`](./TASKS.md).
+Guide for coding agents (and people) working in this repository.
+Product context: [`README.md`](./README.md) · Design: [`ARCHITECTURE.md`](./ARCHITECTURE.md) · Backlog: [`TASKS.md`](./TASKS.md).
 
-## Resumen
+## Overview
 
-Electrust es un runtime de escritorio: React + TS (bundle de Vite) → V8 embebido
-(`deno_core`) → batches de mutaciones → árbol de escena en Rust → layout con Taffy →
-render con Vello/WGPU en una ventana winit. Monorepo: Cargo workspace (`crates/`) +
-pnpm workspace (`packages/`).
+Electrust is a desktop runtime. The pipeline is: React + TS (Vite bundle) → embedded V8
+(`deno_core`) → mutation batches → Rust scene tree → Taffy layout → Vello/WGPU rendering
+in a winit window. Monorepo: Cargo workspace (`crates/`) + pnpm workspace (`packages/`).
 
-## Comandos
+## Commands
 
 ```bash
-pnpm install                         # dependencias JS
-pnpm build                           # bundle → packages/app-ui/dist/app.js (lo necesita el binario)
-pnpm check                           # fmt --check + clippy -D warnings + cargo test + tsc
-pnpm smoke                           # e2e sin GPU: build + `electrust --headless`
-cargo test -p <crate>                # tests de un crate
-cargo run -p app-shell               # ventana (requiere `pnpm build` antes)
-ELECTRUST_DUMP_TREE=1 cargo run -p app-shell   # imprime el árbol de escena
+pnpm install                         # JS dependencies
+pnpm build                           # bundle → packages/app-ui/dist/app.js (the binary needs it)
+pnpm check                           # fmt --check + clippy -D warnings + cargo test + tsc + spec validation
+pnpm smoke                           # e2e without a GPU: build + `electrust --headless`
+cargo test -p <crate>                # one crate's tests
+cargo run -p app-shell               # window (run `pnpm build` first)
+ELECTRUST_DUMP_TREE=1 cargo run -p app-shell   # prints the scene tree
 ```
 
-**Antes de dar una tarea por terminada:** `pnpm check && pnpm smoke` tienen que pasar.
-Si cambias el protocolo, el renderer o el ciclo de eventos, `pnpm smoke` es obligatorio:
-es la única prueba que recorre JS → Rust → layout → hit-test → JS.
+**Before calling a task done**, `pnpm check && pnpm smoke` must pass. If you change the
+protocol, the renderer or the event loop, you must run `pnpm smoke`. It is the only test
+that goes all the way through JS → Rust → layout → hit-test → JS.
 
-## Mapa de responsabilidades
+## Specs (OpenSpec)
 
-| Ruta | Hace | No debe |
+Behavior is specified with [OpenSpec](https://github.com/Fission-AI/OpenSpec) in
+`openspec/`. `openspec/specs/<capability>/spec.md` describes how the system behaves
+**today**: `ui-protocol`, `js-runtime`, `scene-tree`, `layout`, `hit-testing`,
+`rendering`, `react-renderer`, `app-shell` and `app-bundle`.
+
+- Any change in behavior goes through an OpenSpec change. Run `/openspec-propose`
+  (proposal, delta specs, design, tasks), then `/openspec-apply-change`, then
+  `/openspec-archive-change`, which merges the deltas into `openspec/specs/`.
+- Specs describe observable behavior (requirements with `SHALL` + scenarios), not
+  implementation details. Keep them true: if the code and a spec disagree, either the
+  code is wrong or the change was missing a spec update.
+- Pure refactors, docs-only edits and tests that add no behavior need no change.
+- `pnpm spec` lists specs; `pnpm spec:validate` (also part of `pnpm check`) validates them strictly.
+- `TASKS.md` is the roadmap; OpenSpec changes are how its items get built.
+
+## Responsibilities
+
+| Path | Does | Must not |
 |---|---|---|
-| `crates/core-protocol` | Tipos del contrato JS⇄Rust (`UiCommand`, `UiEvent`, `Style`) | Depender de nada salvo `serde`/`thiserror` |
-| `crates/ui-engine` | `SceneTree`, sincronización con Taffy, hit-testing, codificar `vello::Scene` | Conocer V8, winit o el device de GPU |
-| `crates/js-runtime` | `JsRuntime`, ops, `bootstrap.js`, carga de bundle, `tick()`, `dispatch_event()` | Conocer Taffy, Vello o winit |
-| `crates/app-shell` | Ventana, GPU (`gpu.rs`), bucle de eventos (`app.rs`), `--headless` | Contener lógica de layout o de protocolo |
-| `packages/react-renderer` | `HostConfig`, batching, enrutado de eventos, runtime JSX | Llamar a `Deno.*` fuera de `bridge.ts` |
-| `packages/app-ui` | App de ejemplo | Usar APIs DOM/Node |
+| `crates/core-protocol` | JS⇄Rust contract types (`UiCommand`, `UiEvent`, `Style`) | Depend on anything but `serde`/`thiserror` |
+| `crates/ui-engine` | `SceneTree`, Taffy sync, hit-testing, `vello::Scene` encoding | Know about V8, winit or the GPU device |
+| `crates/js-runtime` | `JsRuntime`, ops, `bootstrap.js`, bundle loading, `tick()`, `dispatch_event()` | Know about Taffy, Vello or winit |
+| `crates/app-shell` | Window, GPU (`gpu.rs`), event loop (`app.rs`), `--headless` | Contain layout or protocol logic |
+| `packages/react-renderer` | `HostConfig`, batching, event routing, JSX runtime | Call `Deno.*` outside `bridge.ts` |
+| `packages/app-ui` | Example app | Use DOM/Node APIs |
 
-`ui-engine` y `js-runtime` no se conocen entre sí; `app-shell` los conecta.
+`ui-engine` and `js-runtime` do not know about each other; `app-shell` connects them.
 
-## Invariantes (no romper)
+## Invariants (do not break)
 
-1. **El protocolo vive en dos sitios.** Cualquier cambio en `crates/core-protocol` debe
-   reflejarse en `packages/react-renderer/src/protocol.ts` (y viceversa), y hay que
-   actualizar los tests de formato en `core-protocol/src/lib.rs`. Wire format: camelCase,
-   enums con `"op"` como tag.
-2. **Un cruce V8→Rust por commit.** Las mutaciones se encolan en `Container.pending` y
-   se envían solo en `resetAfterCommit`. No añadas ops que se llamen por nodo.
-3. **Las funciones no cruzan el puente.** Los handlers se quedan en JS; a Rust solo
-   llega `listeners: EventKind[]`.
-4. **`bootstrap.js` debe ser ASCII de 7 bits.** deno_core hace panic con cualquier
-   carácter no ASCII en el código de extensiones (ni flechas ni acentos, tampoco en comentarios).
-5. **El `JsRuntime` se crea dentro del contexto de Tokio** (`tokio.enter()` en
-   `main.rs`) y todo corre en el hilo principal (`JsRuntime` es `!Send`).
-6. **No añadas `wgpu` como dependencia directa.** Usa `vello::wgpu` para no
-   desincronizar versiones.
-7. **No uses tipos de Taffy/Vello en el protocolo.** `ui-engine/src/layout.rs` traduce los tipos.
-8. **Los batches inválidos no son fatales.** `apply_batch` registra el error y sigue.
-   No conviertas errores de comando en `panic!`.
-9. **No hay DOM.** `tsconfig.base.json` usa `lib: ["ES2023"]` sin tipos DOM. JSX usa
-   `jsxImportSource: "@electrust/react-renderer"`; solo existen `<box>` y `<text>`.
-10. **El ID `0` está reservado** para el contenedor raíz (`ROOT_NODE_ID`).
-11. **El bundle es un único módulo ES autocontenido** (no hay module loader nativo).
-    `process.env.NODE_ENV` se sustituye con `define` en `vite.config.ts`.
+1. **The protocol lives in two places.** Any change to `crates/core-protocol` must be
+   mirrored in `packages/react-renderer/src/protocol.ts` (and vice versa), with the wire
+   format tests in `core-protocol/src/lib.rs` updated. Wire format: camelCase, with enums
+   tagged by `"op"`.
+2. **One V8→Rust crossing per commit.** Mutations are queued in `Container.pending` and
+   sent only from `resetAfterCommit`. Do not add per-node ops.
+3. **Functions never cross the bridge.** Handlers stay in JS; Rust only receives
+   `listeners: EventKind[]`.
+4. **`bootstrap.js` must be 7-bit ASCII.** deno_core panics on any non-ASCII character
+   in extension code, including arrows or accents in comments.
+5. **Create the `JsRuntime` inside the Tokio context** (`tokio.enter()` in `main.rs`).
+   Everything runs on the main thread because `JsRuntime` is `!Send`.
+6. **Never add `wgpu` as a direct dependency.** Use `vello::wgpu` so the versions cannot drift.
+7. **No Taffy/Vello types in the protocol.** `ui-engine/src/layout.rs` does the translation.
+8. **Invalid batches are not fatal.** `apply_batch` logs the error and continues. Do not
+   turn command errors into `panic!`.
+9. **There is no DOM.** `tsconfig.base.json` uses `lib: ["ES2023"]` without DOM types.
+   JSX uses `jsxImportSource: "@electrust/react-renderer"`, where only `<box>` and `<text>` exist.
+10. **Node id `0` is reserved** for the root container (`ROOT_NODE_ID`).
+11. **The bundle is one self-contained ES module.** There is no native module loader.
+    `process.env.NODE_ENV` is replaced via `define` in `vite.config.ts`.
 
-## Añadir una propiedad de estilo (receta)
+## Recipe: add a style property
 
-1. `core-protocol/src/style.rs`: campo `Option<T>` con `skip_serializing_if`.
-2. `react-renderer/src/protocol.ts`: mismo campo en `Style`.
-3. `ui-engine/src/layout.rs` (`to_taffy`) si es de layout, o `paint.rs` si es de pintado.
-4. Test en `core-protocol` (deserialización) y en `ui-engine` (layout/pintado).
+1. `core-protocol/src/style.rs`: add an `Option<T>` field with `skip_serializing_if`.
+2. `react-renderer/src/protocol.ts`: add the same field to `Style`.
+3. `ui-engine/src/layout.rs` (`to_taffy`) for layout properties, or `paint.rs` for paint properties.
+4. Add tests in `core-protocol` (deserialization) and `ui-engine` (layout/paint).
 
-## Añadir un evento
+## Recipe: add an event
 
-1. Variante en `EventKind` (Rust) y en `protocol.ts`.
-2. Prop en `EVENT_PROPS` / `HANDLER_PROP` (`host-config.ts`) y en `EventProps` (`jsx.ts`).
-3. Generarlo en `app-shell/src/app.rs` a partir de `WindowEvent` + `tree.hit_test`.
+1. Add a variant to `EventKind` (Rust) and to `protocol.ts`.
+2. Add the prop to `EVENT_PROPS` / `HANDLER_PROP` (`host-config.ts`) and to `EventProps` (`jsx.ts`).
+3. Emit it in `app-shell/src/app.rs` from the `WindowEvent` + `tree.hit_test`.
 
-## Estilo de código
+## Code style
 
-- **Rust:** edition 2024, `cargo fmt`, clippy sin warnings. `anyhow` en binarios y
-  `thiserror` en librerías. Nada de `unwrap()` en rutas de runtime (en tests sí se permite).
-- **TypeScript:** `strict`, `noUncheckedIndexedAccess`, `verbatimModuleSyntax`; imports
-  relativos con extensión `.ts`; `import type` para tipos.
-- Comentarios de código en inglés; documentación del repo (`*.md`) en español.
-- Comenta el *porqué*, no el *qué*. Los TODO llevan fase: `TODO(phase-4): ...`.
+- **Language: English everywhere.** Documentation (`*.md`), code, identifiers, comments,
+  log messages and commit messages are all in English.
+- **Rust:** edition 2024, `cargo fmt`, zero clippy warnings. Binaries use `anyhow` and
+  libraries use `thiserror`. No `unwrap()` on runtime paths (tests are fine).
+- **TypeScript:** `strict`, `noUncheckedIndexedAccess`, `verbatimModuleSyntax`. Relative
+  imports carry the `.ts` extension, and types use `import type`.
+- Comments explain *why*, not *what*. TODOs carry a phase: `TODO(phase-4): ...`.
 
-## Versiones fijadas
+## Pinned versions
 
 deno_core 0.413 · winit 0.30 · taffy 0.16 · vello 0.12 (wgpu 30) · React 19.3 ·
 react-reconciler 0.34 · Vite 8 · TypeScript 7 · Rust ≥ 1.91.
-Antes de subir una versión mayor, revisa la API real en `~/.cargo/registry/src/` o en
-`node_modules/@types/*`. Estas librerías cambian a menudo y la documentación online suele ir por detrás.
+Before a major bump, check the real API in `~/.cargo/registry/src/` or
+`node_modules/@types/*`. These libraries change often and online docs tend to lag behind.
 
 ## Git
 
-- No subas `target/`, `node_modules/` ni `dist/`.
-- Commits pequeños, en imperativo, con el área como prefijo: `ui-engine: ...`, `renderer: ...`.
-- Al completar un ítem de `TASKS.md`, márcalo como `[x]` en el mismo commit.
+- Never commit `target/`, `node_modules/` or `dist/`.
+- Keep commits small, written in the imperative and prefixed with the area: `ui-engine: ...`, `renderer: ...`.
+- When you finish an item in `TASKS.md`, tick it (`[x]`) in the same commit.

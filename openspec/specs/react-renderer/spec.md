@@ -1,0 +1,120 @@
+# react-renderer Specification
+
+## Purpose
+
+A React custom renderer (`react-reconciler`, mutation mode) that turns React's host
+operations into batched UI commands for the native engine, and routes native events back
+to React handlers. Implemented in `packages/react-renderer`.
+
+## Requirements
+
+### Requirement: Root API
+
+The package SHALL export `createRoot(options?)`, returning a root with
+`render(element)` and `unmount()`. The root SHALL be a concurrent root bound to the
+native root container (id `0`). Options SHALL allow a custom bridge and a custom
+uncaught-error handler.
+
+#### Scenario: Mounting the app
+- **WHEN** the bundle runs `createRoot().render(<App />)`
+- **THEN** the app's host tree is sent to the native side and attached to the root container
+
+#### Scenario: Unmounting
+- **WHEN** `unmount()` is called
+- **THEN** event routing stops and a `removeChild` command detaches the top-level node from the root, destroying its subtree natively
+
+### Requirement: Host elements
+
+The renderer SHALL support the intrinsic elements `<box>` and `<text>`. Strings and
+numbers SHALL become `rawText` nodes. Text outside a `<text>` element SHALL produce a
+console warning.
+
+#### Scenario: Text outside text
+- **WHEN** a `<box>` has a string child directly
+- **THEN** a warning `text "..." must be wrapped in <text>` is logged and the run is still created
+
+### Requirement: Batched commits
+
+Every host mutation, from both the render phase and the commit phase, SHALL be appended
+to the container's pending list. The list SHALL be sent in a single
+`Deno.core.ops.op_commit_ui_batch` call from `resetAfterCommit`. Commits with no
+mutations SHALL NOT call the op.
+
+#### Scenario: Initial render
+- **WHEN** an app with 17 host nodes mounts
+- **THEN** exactly one op call carries all the `createNode`, `setText` and `appendChild` commands
+
+### Requirement: Node ids
+
+The renderer SHALL allocate node ids from a monotonic counter starting at 1.
+
+#### Scenario: Two instances
+- **WHEN** two host instances are created
+- **THEN** they get consecutive ids greater than 0
+
+### Requirement: Minimal prop updates
+
+On update, the renderer SHALL always store the latest props in JS, but SHALL send
+`updateProps` only when the style changed shallowly, `testID` changed, or a handler was
+added or removed. A handler being replaced by another function SHALL NOT cross the
+bridge.
+
+#### Scenario: New inline handler on each render
+- **WHEN** a component re-renders with a new `onClick` arrow function and the same style
+- **THEN** no `updateProps` command is sent, and the next click calls the new function
+
+#### Scenario: Style change
+- **WHEN** `backgroundColor` changes between renders
+- **THEN** one `updateProps` command with the full new wire props is sent
+
+### Requirement: Event props
+
+The props `onClick`, `onPointerDown`, `onPointerUp`, `onPointerEnter` and
+`onPointerLeave` SHALL map to the event kinds `click`, `pointerDown`, `pointerUp`,
+`pointerEnter` and `pointerLeave`, and only their presence SHALL be announced in
+`listeners`.
+
+#### Scenario: Hover handlers
+- **WHEN** a box has `onPointerEnter` and `onPointerLeave`
+- **THEN** its wire props contain `["pointerEnter", "pointerLeave"]`
+
+### Requirement: Event routing
+
+For each native event, the renderer SHALL look up the target instance and call its
+handler for the event kind with the `UiEvent`, at discrete priority, and then flush
+synchronous work, so the resulting commit is sent before control returns to the native
+side. Events for unknown targets or without a handler SHALL be ignored. Events SHALL NOT
+bubble.
+
+#### Scenario: Counter increment
+- **WHEN** the native side dispatches a click on the "Increment" button
+- **THEN** the handler runs, React commits, and a batch with a `setText` for the new count is queued before `dispatch_event` returns
+
+### Requirement: Suspense visibility
+
+Hiding an instance SHALL send its props with `opacity: 0`, and unhiding SHALL resend its
+real props. Hiding a text run SHALL set its text to an empty string, and unhiding SHALL
+restore it.
+
+#### Scenario: Suspense fallback shown
+- **WHEN** a subtree suspends and React hides it
+- **THEN** its nodes are sent with opacity 0 and stay in the tree
+
+### Requirement: Electrust JSX runtime
+
+The package SHALL provide `jsx-runtime` and `jsx-dev-runtime` entry points that re-export
+React's runtime but declare a `JSX` namespace whose only intrinsic elements are `box` and
+`text`. Apps SHALL opt in with `"jsxImportSource": "@electrust/react-renderer"`.
+
+#### Scenario: DOM element
+- **WHEN** app code uses `<div>`
+- **THEN** TypeScript reports a compile error
+
+### Requirement: Bridge isolation
+
+Only `bridge.ts` SHALL access runtime globals (`Deno`, `__electrust`). The rest of the
+renderer SHALL depend on the `NativeBridge` interface (`commit`, `onEvent`).
+
+#### Scenario: Headless tests
+- **WHEN** a test passes a fake bridge to `createRoot`
+- **THEN** batches are captured without any V8 runtime

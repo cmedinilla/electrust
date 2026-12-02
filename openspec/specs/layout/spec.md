@@ -19,12 +19,17 @@ Every node SHALL use flex layout with `flexDirection: column`, `flexGrow: 0` and
 
 ### Requirement: Inline text runs
 
-A `text` node SHALL lay out its children in a wrapping row by default, so the string
-runs of one `<text>` element flow inline.
+A paragraph root (see the `text` capability) SHALL be a single layout leaf. Its runs and
+nested `text` nodes SHALL NOT take part in flex layout; their content flows inline inside
+the paragraph.
 
 #### Scenario: Interpolated text
 - **WHEN** `<text>Clicks: {count}</text>` produces the runs `"Clicks: "` and `"3"`
 - **THEN** both runs are on the same line, the second starting where the first ends
+
+#### Scenario: Flex styles on a nested text
+- **WHEN** a nested `text` inside a paragraph has `padding` or `flexDirection`
+- **THEN** those layout styles have no effect on the paragraph's layout
 
 ### Requirement: Style translation
 
@@ -44,25 +49,6 @@ The root container SHALL always be sized to the window's logical viewport.
 - **WHEN** the window's logical size becomes 400x300
 - **THEN** the root's rect is (0, 0, 400, 300) after the next layout
 
-### Requirement: Approximate text measurement
-
-Until real text shaping exists, a `rawText` node SHALL be measured with an average glyph
-advance of `0.55 × fontSize` and a line height of `1.25 × fontSize`, wrapping onto more
-lines when a definite maximum width is smaller than the natural width.
-
-#### Scenario: Single line
-- **WHEN** a run of 10 characters at font size 16 has no width constraint
-- **THEN** it measures 88 × 20
-
-### Requirement: Inherited font size
-
-A `rawText` node SHALL use the nearest `fontSize` found on itself or its ancestors, or
-16 when none is set. The inherited size SHALL be re-resolved before each layout.
-
-#### Scenario: Font size from the text element
-- **WHEN** a run is inside `<text style={{ fontSize: 22 }}>`
-- **THEN** it is measured at size 22
-
 ### Requirement: Absolute rectangles
 
 After layout, every attached node SHALL have an absolute rectangle (x, y, width, height)
@@ -80,3 +66,36 @@ changed. The call SHALL report whether layout ran.
 #### Scenario: Nothing changed
 - **WHEN** layout is requested twice with the same viewport and no batches in between
 - **THEN** the second call reports that no layout ran
+
+### Requirement: Shaped text measurement
+
+A paragraph's size SHALL be its shaped size: width is the widest line after line breaking
+at the available width, and height is the sum of its line heights. Padding and border on
+the paragraph root SHALL be added around it.
+
+#### Scenario: Unconstrained label
+- **WHEN** a single-line paragraph has unlimited available width
+- **THEN** its width equals the advance width of its shaped glyphs and its height equals one line height
+
+#### Scenario: Padded paragraph
+- **WHEN** a paragraph root has `padding: 8` and its shaped text is 100 × 20
+- **THEN** its layout box is 116 × 36
+
+### Requirement: Intrinsic text widths
+
+When Taffy asks for a paragraph's min-content width, the answer SHALL be the width of its
+widest unbreakable segment. When it asks for the max-content width, the answer SHALL be
+the width with no soft wrapping.
+
+#### Scenario: Shrink-to-fit row
+- **WHEN** a paragraph sits in a row whose remaining width is below its max-content width
+- **THEN** it wraps, and it never becomes narrower than its min-content width
+
+### Requirement: Text relayout triggers
+
+A change in a paragraph's content or text style SHALL mark its layout dirty, including
+inherited text style changes on an ancestor. Layout SHALL then run on the next frame.
+
+#### Scenario: Ancestor font size change
+- **WHEN** an ancestor `box` changes `fontSize` from 14 to 20
+- **THEN** every paragraph inheriting it is re-measured on the next layout

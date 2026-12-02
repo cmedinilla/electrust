@@ -23,3 +23,6 @@ pub use layout::{LayoutRect, Viewport};
 pub use scene_tree::{Node, SceneTree};
 
 pub use vello;
+
+#[cfg(test)]
+mod text_tests;

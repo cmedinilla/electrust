@@ -17,7 +17,8 @@ mod style;
 
 pub use style::{
     AlignItems, Color, ColorParseError, Dimension, DimensionParseError, Edges, FlexDirection,
-    JustifyContent, Style,
+    FontStyle, FontWeight, FontWeightParseError, JustifyContent, LineHeight, LineHeightParseError,
+    Style, TextAlign,
 };
 
 use serde::{Deserialize, Serialize};

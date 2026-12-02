@@ -120,8 +120,8 @@ element. Instead of augmenting the global `JSX`, the package ships a `jsx-runtim
 its own `JSX` namespace that contains only `<box>` and `<text>`. Apps enable it with
 `"jsxImportSource": "@electrust/react-renderer"`. As a side effect, `<div>` is a compile error.
 
-**ADR-006: React Native-style defaults.** `flex-direction: column`, `flex-shrink: 0`;
-`<text>` lays out its *runs* as a wrapping row. This is more predictable than CSS for app UIs.
+**ADR-006: React Native-style defaults.** `flex-direction: column`, `flex-shrink: 0`.
+This is more predictable than CSS for app UIs.
 
 **ADR-007: batch errors are not fatal.** `apply_batch` skips invalid commands, logs them
 and returns `Vec<EngineError>`, so a corrupt mutation cannot take the UI down.
@@ -129,6 +129,19 @@ and returns `Vec<EngineError>`, so a corrupt mutation cannot take the UI down.
 **ADR-008: self-contained bundle.** Vite in library mode emits a single ES module, with
 React included and `process.env.NODE_ENV` replaced through `define`. The native side uses
 `load_main_es_module_from_code` with no module loader, so no imports are resolved at runtime.
+
+**ADR-009: a paragraph is one Taffy leaf, shaped by parley.** A `<text>` whose parent is
+not a `<text>` (or a bare raw string in a `<box>`) is a *paragraph root*. Its runs and
+nested `<text>` spans are *inline*: they stay in the scene tree but never become Taffy
+children, so they have no rect and hit-testing stops at the root. `ui-engine/src/text.rs`
+owns a `TextEngine` (lazy fontique `FontContext`, parley `LayoutContext`, one shaped
+`Paragraph` per root). Paragraphs are re-shaped only when the scene tree marks them
+dirty (`setText`, structural changes inside, or a text-shaping style change on the root,
+inside it or on an ancestor). Taffy's measure function only re-breaks lines, and after
+layout each paragraph is re-broken and aligned at its final content width. The glyph
+brush is a span index, so `color` and `opacity` are resolved at paint time and never
+re-shape. `paint.rs` passes parley's fonts straight to `Scene::draw_glyphs`: parley 0.14
+and Vello 0.12 share `peniko`, `skrifa` and `FontData`.
 
 ## Subsystem status
 
@@ -138,13 +151,13 @@ React included and `process.env.NODE_ENV` replaced through `define`. The native 
 | deno_core extension, timers, console, event bridge | ✅ (round-trip test) |
 | SceneTree + Taffy + hit-testing | ✅ (unit tests) |
 | Painting rounded rectangles, borders, opacity (folded into alpha) | ✅ basic |
-| Text | ⚠️ approximate measurement (`text.rs`) and placeholder bars instead of glyphs (Phase 3) |
+| Text: parley shaping, inline spans, wrapping, alignment, glyphs via `draw_glyphs` | ✅ system fonts only, no bundled fonts or selection yet |
 | click / pointer down/up / enter/leave events | ✅ basic, no bubbling |
 | HMR, asset bundling, accessibility | ⏳ Phase 5 |
 
 ## Toolchain requirements
 
-* Rust **≥ 1.91**, because deno_core 0.413 uses `TypeId::of` in a `const` context. Tested with 1.100.1.
+* Rust **≥ 1.96**, required by parley 0.14 (deno_core 0.413 also needs a recent compiler for `TypeId::of` in a `const` context). Tested with 1.100.1.
 * Node ≥ 22, pnpm 12.
 * The first build downloads V8's prebuilt static library (the `v8` crate), about 100 MB.
 
@@ -154,6 +167,7 @@ React included and `process.env.NODE_ENV` replaced through `define`. The native 
 pnpm install && pnpm build                       # bundle → packages/app-ui/dist/app.js
 cargo run -p app-shell                           # window
 cargo run -p app-shell -- --headless             # smoke test without a GPU (CI)
+cargo run -p app-shell -- --headless --render-png out/   # also write PNG frames (needs a GPU)
 ELECTRUST_DUMP_TREE=1 cargo run -p app-shell     # print the tree on every frame with changes
 RUST_LOG=debug cargo run -p app-shell            # verbose logs (includes JS console.*)
 cargo test --workspace && pnpm typecheck

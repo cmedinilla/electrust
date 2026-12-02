@@ -61,12 +61,12 @@ React sends a batch of nodes to `ui-engine`.
 
 **Goal:** real text, measured and rasterized on the GPU.
 
-- [ ] Integrate `parley` (preferred, same Linebender ecosystem as Vello) or `cosmic-text`
-- [ ] Replace `ui-engine/src/text.rs` with real shaping as Taffy's `measure_function`
-- [ ] Compose the child *runs* of `<text>` into a single paragraph (inline rich text) instead of a flex row
-- [ ] Draw glyphs with `Scene::draw_glyphs` (system fonts via `fontique`)
-- [ ] Properties: `fontFamily`, `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `color`
-- [ ] Text style inheritance through nested `<text>`
+- [x] Integrate `parley` (preferred, same Linebender ecosystem as Vello) or `cosmic-text`
+- [x] Replace `ui-engine/src/text.rs` with real shaping as Taffy's `measure_function`
+- [x] Compose the child *runs* of `<text>` into a single paragraph (inline rich text) instead of a flex row
+- [x] Draw glyphs with `Scene::draw_glyphs` (system fonts via `fontique`)
+- [x] Properties: `fontFamily`, `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `color`
+- [x] Text style inheritance through nested `<text>`
 - [ ] Paragraph layout cache keyed by (text, style, max width)
 - [ ] Loading bundled fonts (an `@font-face` equivalent in the protocol)
 - [ ] Emoji / font fallback / BiDi / CJK

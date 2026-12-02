@@ -47,10 +47,23 @@ export interface Style {
   borderWidth?: number;
   borderColor?: Color;
   opacity?: number;
-  // Text (parley, Phase 3)
+  // Text (shaped by the native text engine)
   color?: Color;
   fontSize?: number;
+  /** Comma-separated family list; generics: system-ui, sans-serif, serif, monospace. */
+  fontFamily?: string;
+  /** 1..1000, "normal" (400) or "bold" (700). */
+  fontWeight?: FontWeight;
+  fontStyle?: "normal" | "italic";
+  /** Absolute line height in logical px (React Native semantics, not a multiplier). */
+  lineHeight?: number;
+  /** Extra advance between characters in logical px (may be negative). */
+  letterSpacing?: number;
+  /** Paragraph-level: only read on the outermost `<text>`. */
+  textAlign?: "start" | "end" | "left" | "right" | "center";
 }
+
+export type FontWeight = number | "normal" | "bold";
 
 /** The serializable part of a host node's props. */
 export interface WireProps {

@@ -30,7 +30,7 @@ export function App() {
 
 | Tool | Version |
 |---|---|
-| Rust | ≥ 1.91 (tested with 1.100.1) |
+| Rust | ≥ 1.96 (tested with 1.100.1) |
 | Node.js | ≥ 22 |
 | pnpm | 12.x |
 

@@ -1,13 +1,21 @@
 //! The retained scene tree and the application of UI command batches.
+//!
+//! Text model: a `text` node whose parent is not a `text` (and a `rawText` with no
+//! `text` parent) is a *paragraph root*: one Taffy leaf measured by the text engine.
+//! Everything below a `text` is *inline*: it stays in the scene tree but never becomes
+//! a Taffy child, so it has no layout rect of its own.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use core_protocol::{NodeId, NodeKind, Props, ROOT_NODE_ID, UiCommand};
+use core_protocol::{NodeId, NodeKind, Props, ROOT_NODE_ID, Style, TextAlign, UiCommand};
 use taffy::prelude::*;
 
 use crate::EngineError;
 use crate::layout::{LayoutRect, Viewport, to_taffy};
-use crate::text::{DEFAULT_FONT_SIZE, TextContext, measure};
+use crate::text::{
+    DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, FontSource, Paragraph,
+    ParagraphSource, SpanStyle, TextEngine,
+};
 
 /// A host node, as created by the React renderer.
 #[derive(Debug, Clone)]
@@ -25,8 +33,13 @@ pub struct Node {
 /// Retained scene tree + mirrored Taffy tree + cached absolute layout.
 pub struct SceneTree {
     nodes: HashMap<NodeId, Node>,
-    taffy: TaffyTree<TextContext>,
+    /// Leaf context = the paragraph root the leaf measures (for `text`/`rawText`).
+    taffy: TaffyTree<NodeId>,
     rects: HashMap<NodeId, LayoutRect>,
+    /// Content boxes (inside padding and border) of laid-out paragraph roots.
+    content_rects: HashMap<NodeId, LayoutRect>,
+    text: TextEngine,
+    dirty_paragraphs: HashSet<NodeId>,
     last_viewport: Option<Viewport>,
     layout_dirty: bool,
     /// Incremented on every change that requires a repaint.
@@ -40,7 +53,12 @@ impl Default for SceneTree {
 }
 
 impl SceneTree {
+    /// A tree whose text engine uses the system fonts.
     pub fn new() -> Self {
+        Self::with_font_source(FontSource::System)
+    }
+
+    pub(crate) fn with_font_source(source: FontSource) -> Self {
         let mut taffy = TaffyTree::new();
         let layout_id = taffy
             .new_leaf(to_taffy(NodeKind::Box, &Default::default()))
@@ -58,6 +76,9 @@ impl SceneTree {
             nodes: HashMap::from([(ROOT_NODE_ID, root)]),
             taffy,
             rects: HashMap::new(),
+            content_rects: HashMap::new(),
+            text: TextEngine::new(source),
+            dirty_paragraphs: HashSet::new(),
             last_viewport: None,
             layout_dirty: true,
             generation: 0,
@@ -85,6 +106,21 @@ impl SceneTree {
         self.rects.get(&id).copied()
     }
 
+    /// Content box (inside padding and border) of a laid-out paragraph root.
+    pub fn content_rect(&self, id: NodeId) -> Option<LayoutRect> {
+        self.content_rects.get(&id).copied()
+    }
+
+    /// The shaped paragraph rooted at `id`, if `id` is a paragraph root.
+    pub fn paragraph(&self, id: NodeId) -> Option<&Paragraph> {
+        self.text.get(id)
+    }
+
+    /// Number of shaping passes so far (for tests and diagnostics).
+    pub fn text_builds(&self) -> u64 {
+        self.text.builds()
+    }
+
     /// Applies a whole React commit. Invalid commands are skipped (and reported) so a
     /// single bad mutation cannot take the whole UI down.
     pub fn apply_batch(&mut self, batch: &[UiCommand]) -> Vec<EngineError> {
@@ -110,9 +146,14 @@ impl SceneTree {
                     .nodes
                     .get_mut(id)
                     .ok_or(EngineError::UnknownNode(*id))?;
+                let reshape = node.props.style.text_shaping_differs(&props.style);
                 node.props = props.clone();
                 self.taffy
                     .set_style(node.layout_id, to_taffy(node.kind, &node.props.style))?;
+                if reshape {
+                    self.mark_paragraph_of(*id);
+                    self.mark_paragraphs_within(*id);
+                }
                 Ok(())
             }
             UiCommand::AppendChild { parent, child } => self.insert(*parent, *child, None),
@@ -135,15 +176,7 @@ impl SceneTree {
                     return Err(EngineError::NotText(*id));
                 }
                 node.text = Some(text.clone());
-                let layout_id = node.layout_id;
-                let font_size = self.inherited_font_size(*id);
-                self.taffy.set_node_context(
-                    layout_id,
-                    Some(TextContext {
-                        text: text.clone(),
-                        font_size,
-                    }),
-                )?;
+                self.mark_paragraph_of(*id);
                 Ok(())
             }
         }
@@ -155,10 +188,8 @@ impl SceneTree {
         }
         let style = to_taffy(kind, &props.style);
         let layout_id = match kind {
-            NodeKind::RawText => self
-                .taffy
-                .new_leaf_with_context(style, TextContext::default())?,
-            NodeKind::Box | NodeKind::Text => self.taffy.new_leaf(style)?,
+            NodeKind::Text | NodeKind::RawText => self.taffy.new_leaf_with_context(style, id)?,
+            NodeKind::Box => self.taffy.new_leaf(style)?,
         };
         self.nodes.insert(
             id,
@@ -172,7 +203,14 @@ impl SceneTree {
                 layout_id,
             },
         );
+        // Detached nodes are not shaped: insertion marks the paragraph they join.
         Ok(())
+    }
+
+    /// Only `box` children take part in flex layout; a `text` lays out its content
+    /// inline (as one paragraph), so it never has Taffy children.
+    fn has_layout_children(kind: NodeKind) -> bool {
+        kind == NodeKind::Box
     }
 
     fn insert(
@@ -207,14 +245,35 @@ impl SceneTree {
         };
         parent_node.children.insert(index, child);
         let parent_layout = parent_node.layout_id;
+        let parent_kind = parent_node.kind;
         let child_node = self.nodes.get_mut(&child).expect("checked above");
         child_node.parent = Some(parent);
-        self.taffy
-            .insert_child_at_index(parent_layout, index, child_node.layout_id)?;
+        if Self::has_layout_children(parent_kind) {
+            // Every child of a `box` is a Taffy child, so indices match.
+            self.taffy
+                .insert_child_at_index(parent_layout, index, child_node.layout_id)?;
+        }
+        // The child may have joined a paragraph, or become a paragraph root itself, and
+        // its inherited text style may have changed.
+        self.mark_paragraph_of(child);
+        self.mark_paragraphs_within(child);
+        // A node marked while it was a root (e.g. `setText` before attaching) may have
+        // just become inline.
+        let stale: Vec<NodeId> = self
+            .dirty_paragraphs
+            .iter()
+            .copied()
+            .filter(|id| !self.is_paragraph_root(*id))
+            .collect();
+        for id in stale {
+            self.dirty_paragraphs.remove(&id);
+        }
         Ok(())
     }
 
     fn detach(&mut self, parent: NodeId, child: NodeId) -> Result<(), EngineError> {
+        // The paragraph the child is leaving loses content.
+        self.mark_paragraph_of(child);
         let parent_node = self
             .nodes
             .get_mut(&parent)
@@ -226,13 +285,16 @@ impl SceneTree {
             .ok_or(EngineError::NotAChild { parent, child })?;
         parent_node.children.remove(index);
         let parent_layout = parent_node.layout_id;
+        let parent_kind = parent_node.kind;
         let child_node = self
             .nodes
             .get_mut(&child)
             .ok_or(EngineError::UnknownNode(child))?;
         child_node.parent = None;
-        self.taffy
-            .remove_child(parent_layout, child_node.layout_id)?;
+        if Self::has_layout_children(parent_kind) {
+            self.taffy
+                .remove_child(parent_layout, child_node.layout_id)?;
+        }
         Ok(())
     }
 
@@ -243,20 +305,173 @@ impl SceneTree {
                 stack.extend(node.children.iter().copied());
                 let _ = self.taffy.remove(node.layout_id);
                 self.rects.remove(&current);
+                self.content_rects.remove(&current);
+                self.text.remove(current);
+                self.dirty_paragraphs.remove(&current);
             }
         }
     }
 
-    fn inherited_font_size(&self, id: NodeId) -> f32 {
+    fn kind_of(&self, id: NodeId) -> Option<NodeKind> {
+        self.nodes.get(&id).map(|n| n.kind)
+    }
+
+    fn parent_is_text(&self, id: NodeId) -> bool {
+        self.nodes
+            .get(&id)
+            .and_then(|n| n.parent)
+            .and_then(|p| self.kind_of(p))
+            == Some(NodeKind::Text)
+    }
+
+    /// Whether `id` is a paragraph root: a `text` or `rawText` with no `text` parent.
+    pub fn is_paragraph_root(&self, id: NodeId) -> bool {
+        matches!(self.kind_of(id), Some(NodeKind::Text | NodeKind::RawText))
+            && !self.parent_is_text(id)
+    }
+
+    /// The paragraph root that `id` belongs to (itself if it is one), if any.
+    pub fn paragraph_root_of(&self, id: NodeId) -> Option<NodeId> {
+        if !matches!(self.kind_of(id), Some(NodeKind::Text | NodeKind::RawText)) {
+            return None;
+        }
+        let mut current = id;
+        while self.parent_is_text(current) {
+            current = self.nodes[&current].parent.expect("has a text parent");
+        }
+        Some(current)
+    }
+
+    fn mark_paragraph_of(&mut self, id: NodeId) {
+        if let Some(root) = self.paragraph_root_of(id) {
+            self.dirty_paragraphs.insert(root);
+        }
+    }
+
+    /// Marks every paragraph root in the subtree of `id` (inherited style changes).
+    fn mark_paragraphs_within(&mut self, id: NodeId) {
+        let mut stack = vec![id];
+        while let Some(current) = stack.pop() {
+            if self.is_paragraph_root(current) {
+                self.dirty_paragraphs.insert(current);
+            }
+            if let Some(node) = self.nodes.get(&current) {
+                stack.extend(node.children.iter().copied());
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dirty_paragraphs(&self) -> &HashSet<NodeId> {
+        &self.dirty_paragraphs
+    }
+
+    #[cfg(test)]
+    pub(crate) fn layout_child_count(&self, id: NodeId) -> usize {
+        self.taffy.child_count(self.nodes[&id].layout_id)
+    }
+
+    /// Nearest value of a style property on `id` or its ancestors.
+    fn inherited<T>(&self, id: NodeId, get: impl Fn(&Style) -> Option<T>) -> Option<T> {
         let mut current = Some(id);
         while let Some(cid) = current {
-            let node = &self.nodes[&cid];
-            if let Some(fs) = node.props.style.font_size {
-                return fs;
+            let node = self.nodes.get(&cid)?;
+            if let Some(v) = get(&node.props.style) {
+                return Some(v);
             }
             current = node.parent;
         }
-        DEFAULT_FONT_SIZE
+        None
+    }
+
+    fn resolve_span_style(&self, id: NodeId) -> SpanStyle {
+        SpanStyle {
+            font_size: self
+                .inherited(id, |s| s.font_size)
+                .unwrap_or(DEFAULT_FONT_SIZE),
+            font_family: self
+                .inherited(id, |s| s.font_family.clone())
+                .unwrap_or_else(|| DEFAULT_FONT_FAMILY.to_owned()),
+            font_weight: self
+                .inherited(id, |s| s.font_weight.map(|w| w.value()))
+                .unwrap_or(DEFAULT_FONT_WEIGHT),
+            italic: self.inherited(id, |s| s.font_style) == Some(core_protocol::FontStyle::Italic),
+            line_height: self.inherited(id, |s| s.line_height.map(|l| l.px())),
+            letter_spacing: self.inherited(id, |s| s.letter_spacing).unwrap_or(0.0),
+        }
+    }
+
+    /// Resolved text color of `id` (nearest ancestor `color`, default black).
+    pub fn resolved_color(&self, id: NodeId) -> core_protocol::Color {
+        self.inherited(id, |s| s.color)
+            .unwrap_or(core_protocol::Color::BLACK)
+    }
+
+    /// Product of `opacity` over `id` and all its ancestors.
+    pub fn effective_opacity(&self, id: NodeId) -> f32 {
+        let mut opacity = 1.0;
+        let mut current = Some(id);
+        while let Some(cid) = current {
+            let Some(node) = self.nodes.get(&cid) else {
+                break;
+            };
+            opacity *= node.props.style.opacity.unwrap_or(1.0);
+            current = node.parent;
+        }
+        opacity
+    }
+
+    pub(crate) fn paragraph_source(&self, root: NodeId) -> ParagraphSource {
+        let mut source = ParagraphSource {
+            root_style: self.resolve_span_style(root),
+            span_nodes: vec![root],
+            ..Default::default()
+        };
+        self.collect_inline(root, root, &mut source);
+        source
+    }
+
+    /// Pre-order walk of a paragraph: concatenates runs and records nested spans.
+    fn collect_inline(&self, id: NodeId, root: NodeId, source: &mut ParagraphSource) {
+        let Some(node) = self.nodes.get(&id) else {
+            return;
+        };
+        match node.kind {
+            NodeKind::RawText => source.text.push_str(node.text.as_deref().unwrap_or("")),
+            NodeKind::Text => {
+                let span = (id != root).then(|| {
+                    source.spans.push((
+                        source.text.len()..source.text.len(),
+                        self.resolve_span_style(id),
+                    ));
+                    source.span_nodes.push(id);
+                    source.spans.len() - 1
+                });
+                for child in &node.children {
+                    self.collect_inline(*child, root, source);
+                }
+                if let Some(index) = span {
+                    source.spans[index].0.end = source.text.len();
+                }
+            }
+            NodeKind::Box => {
+                tracing::debug!("<box> #{id} inside <text> is not supported yet; skipped");
+            }
+        }
+    }
+
+    /// Re-shapes every dirty paragraph that is still a paragraph root.
+    fn rebuild_dirty_paragraphs(&mut self) -> Result<(), EngineError> {
+        for root in std::mem::take(&mut self.dirty_paragraphs) {
+            if !self.is_paragraph_root(root) {
+                self.text.remove(root);
+                continue;
+            }
+            let source = self.paragraph_source(root);
+            self.text.build(root, source);
+            self.taffy.mark_dirty(self.nodes[&root].layout_id)?;
+        }
+        Ok(())
     }
 
     /// Recomputes layout if the tree or the viewport changed. Returns `true` if layout ran.
@@ -265,24 +480,7 @@ impl SceneTree {
             return Ok(false);
         }
 
-        // Font size is inherited, so it can only be resolved once the node is attached.
-        let text_nodes: Vec<(taffy::NodeId, f32)> = self
-            .nodes
-            .values()
-            .filter(|n| n.kind == NodeKind::RawText)
-            .map(|n| (n.layout_id, self.inherited_font_size(n.id)))
-            .collect();
-        for (layout_id, font_size) in text_nodes {
-            let needs_update = self
-                .taffy
-                .get_node_context_mut(layout_id)
-                .is_some_and(|ctx| ctx.font_size != font_size);
-            if needs_update {
-                let ctx = self.taffy.get_node_context_mut(layout_id).expect("checked");
-                ctx.font_size = font_size;
-                self.taffy.mark_dirty(layout_id)?;
-            }
-        }
+        self.rebuild_dirty_paragraphs()?;
 
         let root = &self.nodes[&ROOT_NODE_ID];
         let mut root_style = to_taffy(root.kind, &root.props.style);
@@ -293,6 +491,7 @@ impl SceneTree {
         let root_layout = root.layout_id;
         self.taffy.set_style(root_layout, root_style)?;
 
+        let text = &mut self.text;
         self.taffy.compute_layout_with_measure(
             root_layout,
             Size {
@@ -304,32 +503,39 @@ impl SceneTree {
                     inputs,
                     style,
                     |_, _| 0.0,
-                    |known, available| {
-                        let Some(ctx) = ctx else { return Size::ZERO };
-                        let max_width = known.width.or(match available.width {
-                            AvailableSpace::Definite(w) => Some(w),
-                            _ => None,
-                        });
-                        let (w, h) = measure(ctx, max_width);
-                        Size {
-                            width: known.width.unwrap_or(w),
-                            height: known.height.unwrap_or(h),
-                        }
+                    |known, available| match ctx {
+                        Some(paragraph) => text.measure(*paragraph, known, available),
+                        None => Size::ZERO,
                     },
                 )
             },
         )?;
 
         self.collect_rects();
+        self.finalize_paragraphs();
         self.layout_dirty = false;
         self.last_viewport = Some(viewport);
         self.generation += 1;
         Ok(true)
     }
 
+    /// Line-breaks and aligns every laid-out paragraph at its final content width.
+    fn finalize_paragraphs(&mut self) {
+        for (id, content) in &self.content_rects {
+            let align = self.nodes[id]
+                .props
+                .style
+                .text_align
+                .unwrap_or(TextAlign::Start);
+            self.text.finalize(*id, content.width, align);
+        }
+    }
+
     /// Converts Taffy's parent-relative layouts into absolute window-space rects.
+    /// Inline nodes (below a `text`) get no rect.
     fn collect_rects(&mut self) {
         self.rects.clear();
+        self.content_rects.clear();
         let mut stack = vec![(ROOT_NODE_ID, 0.0f32, 0.0f32)];
         while let Some((id, ox, oy)) = stack.pop() {
             let node = &self.nodes[&id];
@@ -343,7 +549,21 @@ impl SceneTree {
                 height: layout.size.height,
             };
             self.rects.insert(id, rect);
-            stack.extend(node.children.iter().map(|c| (*c, rect.x, rect.y)));
+            if self.text.get(id).is_some() {
+                let (p, b) = (layout.padding, layout.border);
+                self.content_rects.insert(
+                    id,
+                    LayoutRect {
+                        x: rect.x + p.left + b.left,
+                        y: rect.y + p.top + b.top,
+                        width: (rect.width - p.left - p.right - b.left - b.right).max(0.0),
+                        height: (rect.height - p.top - p.bottom - b.top - b.bottom).max(0.0),
+                    },
+                );
+            }
+            if Self::has_layout_children(node.kind) {
+                stack.extend(node.children.iter().map(|c| (*c, rect.x, rect.y)));
+            }
         }
     }
 
@@ -360,22 +580,22 @@ impl SceneTree {
     }
 
     /// Human-readable dump of the attached tree, for debugging (`ELECTRUST_DUMP_TREE=1`).
+    /// Inline nodes (inside a paragraph) are listed without a rect.
     pub fn debug_dump(&self) -> String {
         let mut out = String::new();
         self.walk(|node, depth| {
-            let rect = self.layout_rect(node.id).unwrap_or_default();
             let label = match (&node.kind, &node.text) {
                 (NodeKind::RawText, Some(t)) => format!("{t:?}"),
                 (kind, _) => format!("<{kind:?}>").to_lowercase(),
             };
+            let rect = self
+                .layout_rect(node.id)
+                .map(|r| format!(" @ ({:.0},{:.0}) {:.0}x{:.0}", r.x, r.y, r.width, r.height))
+                .unwrap_or_default();
             out.push_str(&format!(
-                "{:indent$}#{} {label} @ ({:.0},{:.0}) {:.0}x{:.0}\n",
+                "{:indent$}#{} {label}{rect}\n",
                 "",
                 node.id,
-                rect.x,
-                rect.y,
-                rect.width,
-                rect.height,
                 indent = depth * 2
             ));
         });
@@ -397,7 +617,7 @@ mod tests {
         let mut tree = SceneTree::new();
         let errors = tree.apply_batch(&batch(
             r#"[
-            {"op":"createNode","id":1,"kind":"box","props":{"style":{"padding":10,"flexDirection":"row","gap":5}}},
+            {"op":"createNode","id":1,"kind":"box","props":{"style":{"padding":10,"flexDirection":"row","gap":5},"listeners":["pointerDown"]}},
             {"op":"createNode","id":2,"kind":"box","props":{"style":{"width":50,"height":20},"listeners":["click"]}},
             {"op":"createNode","id":3,"kind":"text"},
             {"op":"createNode","id":4,"kind":"rawText"},
@@ -422,8 +642,14 @@ mod tests {
             (button.x, button.y, button.width, button.height),
             (10.0, 10.0, 50.0, 20.0)
         );
-        let text = tree.layout_rect(4).unwrap();
-        assert!(text.width > 0.0 && text.x >= 65.0, "{text:?}");
+        // The paragraph root gets a rect; its run is inline and has none.
+        let text = tree.layout_rect(3).unwrap();
+        assert!(text.x >= 65.0, "{text:?}");
+        assert!(tree.layout_rect(4).is_none());
+        // Hits over the run resolve to the enclosing listener, never to the run.
+        let (cx, cy) = (text.x + 1.0, text.y + 1.0);
+        assert_eq!(tree.hit_test(cx, cy, EventKind::PointerDown), Some(1));
+        assert_eq!(tree.hit_path(cx, cy).last(), Some(&3));
 
         assert_eq!(tree.hit_test(20.0, 15.0, EventKind::Click), Some(2));
         assert_eq!(tree.hit_test(300.0, 200.0, EventKind::Click), None);

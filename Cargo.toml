@@ -10,7 +10,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
@@ -26,9 +26,11 @@ deno_core = "0.413"
 winit = "0.30"
 vello = "0.12"          # re-exports `vello::wgpu`; we never depend on wgpu directly to avoid version skew
 pollster = "1"
+png = "0.17"         # offscreen render check (--render-png)
 
-# Layout
+# Layout & text
 taffy = "0.16"
+parley = "0.14"   # shares peniko/skrifa/FontData with vello 0.12
 
 # Async / infra
 tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }

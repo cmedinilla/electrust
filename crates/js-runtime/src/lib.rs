@@ -5,12 +5,14 @@
 //! * Registers the `electrust_ui` extension: `op_commit_ui_batch` (one call per React
 //!   commit), `op_open_window` / `op_close_window`, plus a tiny bootstrap that provides
 //!   `console`, timers and the event bridge (`globalThis.__electrust`).
-//! * Loads the Vite-built ES module bundle.
+//! * Loads the Vite-built ES module bundle. Stack traces are mapped through the
+//!   bundle's external source map (`app.js.map`) when it is present (see `loader.rs`).
 //! * Exposes a non-blocking [`UiRuntime::tick`] so the windowing event loop (owned by
 //!   `app-shell`) can pump JS without ever blocking on it.
 //!
 //! `JsRuntime` is `!Send`: everything here must live on the thread that created it.
 
+mod loader;
 mod ops;
 
 use std::cell::RefCell;
@@ -82,6 +84,7 @@ impl UiRuntime {
         let queue = HostQueue::default();
         let js = JsRuntime::new(RuntimeOptions {
             extensions: vec![electrust_ui::init(queue.clone())],
+            module_loader: Some(Rc::new(loader::BundleLoader)),
             ..Default::default()
         });
         Self { js, queue }
@@ -109,6 +112,17 @@ impl UiRuntime {
             .with_event_loop_future(Box::pin(evaluation), PollEventLoopOptions::default())
             .await
             .with_context(|| format!("failed to evaluate {specifier}"))?;
+        // deno_core treats a top-level `throw` as an unhandled rejection: `mod_evaluate`
+        // resolves `Ok` and the error only comes out of the next event-loop turn. Run
+        // that turn here (without waiting for pending work) so loading fails instead.
+        std::future::poll_fn(|cx| {
+            match self.js.poll_event_loop(cx, PollEventLoopOptions::default()) {
+                Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+                Poll::Ready(Ok(())) | Poll::Pending => Poll::Ready(Ok(())),
+            }
+        })
+        .await
+        .with_context(|| format!("failed to evaluate {specifier}"))?;
         Ok(())
     }
 
@@ -301,6 +315,185 @@ mod tests {
     #[test]
     fn bootstrap_is_ascii() {
         assert!(include_str!("js/bootstrap.js").is_ascii());
+    }
+
+    /// What to write next to a [`MappedBundle`].
+    enum MapFile {
+        Valid,
+        Missing,
+        Corrupt,
+    }
+
+    /// `<tmp>/dist/app.js` plus a hand-written `app.js.map` in which bundle line `N`
+    /// (1-based) maps to line `N + 10` of `../src/App.tsx`. Removed on drop.
+    struct MappedBundle {
+        root: std::path::PathBuf,
+    }
+
+    impl MappedBundle {
+        fn new(name: &str, code: &str, map: MapFile, with_source: bool) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("electrust-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("dist")).unwrap();
+            std::fs::create_dir_all(root.join("src")).unwrap();
+
+            let lines = code.lines().count();
+            // "AAUA": column 0 -> source 0, line +10, column 0; "AACA": next line.
+            let mappings = format!("AAUA{}", ";AACA".repeat(lines.saturating_sub(1)));
+            std::fs::write(
+                root.join("dist/app.js"),
+                format!("{code}\n//# sourceMappingURL=app.js.map\n"),
+            )
+            .unwrap();
+            let map_json = format!(
+                r#"{{"version":3,"file":"app.js","sources":["../src/App.tsx"],"names":[],"mappings":"{mappings}"}}"#
+            );
+            match map {
+                MapFile::Valid => std::fs::write(root.join("dist/app.js.map"), map_json).unwrap(),
+                MapFile::Missing => {}
+                MapFile::Corrupt => {
+                    std::fs::write(root.join("dist/app.js.map"), "{ not a source map").unwrap()
+                }
+            }
+            if with_source {
+                let source: String = (1..=lines + 10).map(|n| format!("// line {n}\n")).collect();
+                std::fs::write(root.join("src/App.tsx"), source).unwrap();
+            }
+            Self { root }
+        }
+
+        fn bundle(&self) -> std::path::PathBuf {
+            self.root.join("dist/app.js")
+        }
+    }
+
+    impl Drop for MappedBundle {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// Bundle that catches an error thrown on its line 2 and commits `err.stack`.
+    const CAUGHT: &str = r#"function fail() {
+  throw new Error("boom");
+}
+try { fail(); } catch (e) { Deno.core.ops.op_commit_ui_batch(0, [{ op: "setText", id: 1, text: e.stack }]); }"#;
+
+    /// Text of the single `setText` the bundle committed.
+    fn committed_text(rt: &UiRuntime) -> String {
+        match rt.messages().drain().as_slice() {
+            [HostMessage::Batch { batch, .. }] => match batch.as_slice() {
+                [UiCommand::SetText { text, .. }] => text.clone(),
+                other => panic!("unexpected batch {other:?}"),
+            },
+            other => panic!("unexpected messages {other:?}"),
+        }
+    }
+
+    async fn caught_stack(name: &str, map: MapFile, with_source: bool) -> String {
+        let fixture = MappedBundle::new(name, CAUGHT, map, with_source);
+        let mut rt = UiRuntime::new();
+        rt.load_bundle_file(&fixture.bundle()).await.unwrap();
+        committed_text(&rt)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn stack_seen_by_js_is_mapped() {
+        let stack = caught_stack("caught", MapFile::Valid, true).await;
+        assert!(stack.contains("src/App.tsx:12:"), "{stack}");
+        assert!(stack.contains("src/App.tsx:14:"), "{stack}");
+        assert!(!stack.contains("app.js"), "{stack}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn throwing_listener_logs_mapped_stack() {
+        let fixture = MappedBundle::new(
+            "listener",
+            r#"console.error = (_msg, err) => Deno.core.ops.op_commit_ui_batch(0, [{ op: "setText", id: 1, text: err.stack }]);
+globalThis.__electrust.onEvent(() => {
+  throw new Error("from listener");
+});"#,
+            MapFile::Valid,
+            true,
+        );
+        let mut rt = UiRuntime::new();
+        rt.load_bundle_file(&fixture.bundle()).await.unwrap();
+        rt.dispatch_event(&UiEvent {
+            window: MAIN_WINDOW_ID,
+            target: 1,
+            kind: EventKind::Click,
+            x: 0.0,
+            y: 0.0,
+            button: None,
+        })
+        .unwrap();
+        let stack = committed_text(&rt);
+        assert!(stack.contains("src/App.tsx:13:"), "{stack}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn uncaught_timer_error_is_mapped() {
+        let fixture = MappedBundle::new(
+            "timer",
+            r#"setTimeout(() => {
+  throw new Error("from timer");
+}, 0);"#,
+            MapFile::Valid,
+            true,
+        );
+        let mut rt = UiRuntime::new();
+        rt.load_bundle_file(&fixture.bundle()).await.unwrap();
+        let error = std::future::poll_fn(|cx| match rt.tick(cx) {
+            Ok(JsLoopState::Busy) => Poll::Pending,
+            Ok(JsLoopState::Idle) => Poll::Ready(None),
+            Err(e) => Poll::Ready(Some(format!("{e:#}"))),
+        })
+        .await
+        .expect("the timer error reaches the host");
+        assert!(error.contains("from timer"), "{error}");
+        assert!(error.contains("src/App.tsx:12:"), "{error}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn evaluation_error_is_mapped() {
+        let fixture = MappedBundle::new(
+            "evaluation",
+            r#"function init() {
+  throw new Error("at load");
+}
+init();"#,
+            MapFile::Valid,
+            true,
+        );
+        let error = UiRuntime::new()
+            .load_bundle_file(&fixture.bundle())
+            .await
+            .expect_err("top-level code throws");
+        let error = format!("{error:#}");
+        assert!(error.contains("at load"), "{error}");
+        assert!(error.contains("src/App.tsx:12:"), "{error}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn missing_map_keeps_bundle_locations() {
+        let stack = caught_stack("missing-map", MapFile::Missing, true).await;
+        assert!(stack.contains("dist/app.js:2:"), "{stack}");
+        assert!(!stack.contains("App.tsx"), "{stack}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn corrupt_map_keeps_bundle_locations() {
+        let stack = caught_stack("corrupt-map", MapFile::Corrupt, true).await;
+        assert!(stack.contains("dist/app.js:2:"), "{stack}");
+        assert!(!stack.contains("App.tsx"), "{stack}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn missing_source_keeps_bundle_name_with_mapped_line() {
+        let stack = caught_stack("missing-source", MapFile::Valid, false).await;
+        assert!(stack.contains("dist/app.js:12:"), "{stack}");
+        assert!(!stack.contains("App.tsx"), "{stack}");
     }
 
     async fn futures_poll_until_idle(rt: &mut UiRuntime) {

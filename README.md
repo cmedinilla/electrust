@@ -56,6 +56,7 @@ pnpm start          # builds the bundle and opens the window
 
 To run a different bundle: `cargo run -p app-shell -- path/to/app.js` or
 `ELECTRUST_BUNDLE=path/to/app.js`. For more logs, set `RUST_LOG=debug` (this includes JS `console.*` output).
+JS stack traces point at the original `.tsx`/`.ts` sources when `app.js.map` sits next to the bundle.
 
 ## Layout
 

@@ -27,9 +27,11 @@ React sends a batch of nodes to `ui-engine`.
 - [x] GC native *detached* nodes created by discarded renders (concurrent mode / Suspense)
 - [x] Multiple roots / windows (a `Container` per window instead of the global `activeContainer`)
 - [x] `HostConfig` unit tests with a fake `NativeBridge` (vitest)
-- [ ] Map JS stack traces through the Vite sourcemap
+- [x] Map JS stack traces through the Vite sourcemap
 
 **Exit criterion:** `pnpm build && cargo run -p app-shell -- --headless` prints the tree and ends with `OK`.
+
+**Status:** ✅ complete (2026-12-04). Every item is done and `pnpm smoke` meets the exit criterion.
 
 ---
 

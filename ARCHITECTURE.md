@@ -59,7 +59,10 @@ Rules:
 3. `load_bundle_file("packages/app-ui/dist/app.js")` evaluates the self-contained ES
    module. React creates instances, the `HostConfig` queues
    `createNode`/`setText`/`appendChild` commands, and `resetAfterCommit` sends **one
-   array** to `op_commit_ui_batch(window, batch)`.
+   array** to `op_commit_ui_batch(window, batch)`. If the top-level code throws, loading
+   fails. JS stack traces are mapped through the external map that the bundle's
+   `sourceMappingURL` names (`app.js.map`), which `UiRuntime`'s module loader reads from
+   disk. Without the map, frames point into the bundle.
 4. The op deserializes it (`#[serde] UiBatch`) and pushes a `HostMessage::Batch` onto
    the `HostQueue`, the same ordered queue that carries window open/close requests.
 5. When the main window is created (`resumed`), `app-shell` drains the queue, applies

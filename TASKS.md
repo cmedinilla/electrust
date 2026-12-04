@@ -22,7 +22,7 @@ React sends a batch of nodes to `ui-engine`.
 - [x] `app-ui`: Vite library-mode build → `dist/app.js`
 - [x] `app-shell`: winit 0.30 window (`ApplicationHandler`) + non-blocking JS loop on a current-thread Tokio runtime
 - [x] `--headless` mode (end-to-end smoke test without a GPU)
-- [ ] CI (GitHub Actions) on macOS/Linux/Windows: `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `pnpm typecheck`, `pnpm build`, `electrust --headless`
+- [x] CI (GitHub Actions) on macOS/Linux/Windows: `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `pnpm typecheck`, `pnpm build`, `electrust --headless`
 - [ ] Cache the V8 binary (`RUSTY_V8_ARCHIVE`/`sccache`) in CI
 - [ ] GC native *detached* nodes created by discarded renders (concurrent mode / Suspense)
 - [ ] Multiple roots / windows (a `Container` per window instead of the global `activeContainer`)

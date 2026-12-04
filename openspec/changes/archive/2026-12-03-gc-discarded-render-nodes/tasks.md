@@ -24,4 +24,4 @@
 - [x] 4.1 Document `pnpm test` in `README.md` (commands table) and `AGENTS.md` (Commands); update the `ARCHITECTURE.md` notes on discarded renders if any; verify by reading the changed lines
 - [x] 4.2 Tick "GC native *detached* nodes created by discarded renders" in `TASKS.md`; verify the line reads `- [x]`
 - [x] 4.3 Run `pnpm check && pnpm smoke`; verify both pass
-- [ ] 4.4 Archive the change with `/openspec-archive-change` in the same PR, as required by the `openspec archived` check; verify `openspec/changes/` holds only `archive/`
+- [x] 4.4 Archive the change with `/openspec-archive-change` in the same PR, as required by the `openspec archived` check; verify `openspec/changes/` holds only `archive/`

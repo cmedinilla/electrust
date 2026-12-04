@@ -3,7 +3,8 @@
 //! smoke test (CI) and for debugging batches.
 //!
 //! With `--render-png <dir>` it also renders the initial frame and the frame after the
-//! clicks to PNG files through the real Vello/WGPU path (this one needs a GPU).
+//! clicks, with the dots row hidden and shown again, to PNG files through the real
+//! Vello/WGPU path (this one needs a GPU).
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -82,6 +83,8 @@ pub fn run(
     if width <= 0.0 {
         bail!("state update did not reach the scene tree (progress bar width is 0)");
     }
+    toggle_dots(tokio, runtime, &mut windows, offscreen.as_mut())?;
+
     let details = find_by_test_id(main(&windows), "button:Details")
         .context("no node with testID=\"button:Details\"")?;
     click(runtime, MAIN_WINDOW_ID, main(&windows), details)?;
@@ -103,6 +106,54 @@ pub fn run(
         }
     }
     println!("OK: React state -> batched ops -> scene tree -> Taffy layout round trip works");
+    Ok(())
+}
+
+/// Hides the dots row with `display: "none"` and shows it again: hidden, it must have
+/// no rect and give its space back to the card; shown, it must get both back.
+fn toggle_dots(
+    tokio: &tokio::runtime::Runtime,
+    runtime: &mut UiRuntime,
+    windows: &mut Windows,
+    mut offscreen: Option<&mut Offscreen>,
+) -> anyhow::Result<()> {
+    let height = |windows: &Windows, test_id: &str| {
+        let tree = main(windows);
+        find_by_test_id(tree, test_id)
+            .and_then(|id| tree.layout_rect(id))
+            .map(|r| r.height)
+    };
+    let toggle = find_by_test_id(main(windows), "button:toggle-dots")
+        .context("no node with testID=\"button:toggle-dots\"")?;
+    let card_shown = height(windows, "card").context("the card has no layout")?;
+    if height(windows, "dots").is_none() {
+        bail!("the dots row has no layout before it is hidden");
+    }
+
+    click(runtime, MAIN_WINDOW_ID, main(windows), toggle)?;
+    settle(tokio, runtime, windows)?;
+    let card_hidden = height(windows, "card").context("the card has no layout")?;
+    println!("dots hidden: card height {card_shown} -> {card_hidden}");
+    if height(windows, "dots").is_some() {
+        bail!("the dots row still has a rect after display: none");
+    }
+    if card_hidden >= card_shown {
+        bail!("hiding the dots row did not give its space back ({card_shown} -> {card_hidden})");
+    }
+    if let Some(offscreen) = offscreen.as_deref_mut() {
+        offscreen.write(main(windows), "2-dots-hidden")?;
+    }
+
+    click(runtime, MAIN_WINDOW_ID, main(windows), toggle)?;
+    settle(tokio, runtime, windows)?;
+    let card_again = height(windows, "card").context("the card has no layout")?;
+    println!("dots shown again: card height {card_again}");
+    if height(windows, "dots").is_none() || card_again != card_shown {
+        bail!("showing the dots row again did not restore its layout");
+    }
+    if let Some(offscreen) = offscreen {
+        offscreen.write(main(windows), "3-dots-shown")?;
+    }
     Ok(())
 }
 

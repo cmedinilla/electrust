@@ -174,3 +174,12 @@ that includes its background, border and clipped content.
 #### Scenario: Translucent clipping card
 - **WHEN** a box with `overflow: "hidden"`, `opacity: 0.5` and a background contains an overflowing child
 - **THEN** the box and the clipped part of the child are blended together at 50%, and nothing of the child appears outside the box
+
+### Requirement: Hidden nodes are not painted
+
+A node with `display: "none"` SHALL draw nothing: no background, border, glyphs or
+descendants.
+
+#### Scenario: Hidden card
+- **WHEN** a box with a background and children has `display: "none"`
+- **THEN** none of its or its descendants' pixels are drawn

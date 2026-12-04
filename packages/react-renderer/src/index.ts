@@ -45,6 +45,7 @@ export function createRoot(options: CreateRootOptions = {}): Root {
     bridge,
     pending: [],
     instances: new Map(),
+    created: [],
   };
   setActiveContainer(container);
 

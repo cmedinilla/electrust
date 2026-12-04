@@ -57,6 +57,10 @@ pub fn run(
     if width <= 0.0 {
         bail!("state update did not reach the scene tree (progress bar width is 0)");
     }
+    let detached = tree.detached_count();
+    if detached > 0 {
+        bail!("{detached} native node(s) are detached from the root (leaked by the renderer)");
+    }
     println!("OK: React state -> batched ops -> scene tree -> Taffy layout round trip works");
     Ok(())
 }

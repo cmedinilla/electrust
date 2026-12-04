@@ -14,7 +14,8 @@ in a winit window. Monorepo: Cargo workspace (`crates/`) + pnpm workspace (`pack
 ```bash
 pnpm install                         # JS dependencies
 pnpm build                           # bundle → packages/app-ui/dist/app.js (the binary needs it)
-pnpm check                           # fmt --check + clippy -D warnings + cargo test + tsc + spec validation
+pnpm check                           # fmt --check + clippy -D warnings + cargo test + tsc + pnpm test + spec validation
+pnpm test                            # React renderer tests (node --test, fake bridge in packages/react-renderer/test)
 pnpm smoke                           # e2e without a GPU: build + `electrust --headless`
 cargo test -p <crate>                # one crate's tests
 cargo run -p app-shell               # window (run `pnpm build` first)

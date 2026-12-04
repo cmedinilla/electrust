@@ -570,6 +570,14 @@ impl SceneTree {
         }
     }
 
+    /// Nodes that exist but are not reachable from the root. The React renderer never
+    /// sends nodes it leaves unattached, so a non-zero count after a commit is a leak.
+    pub fn detached_count(&self) -> usize {
+        let mut reachable = 0;
+        self.walk(|_, _| reachable += 1);
+        self.nodes.len() - reachable
+    }
+
     /// Human-readable dump of the attached tree, for debugging (`ELECTRUST_DUMP_TREE=1`).
     /// Inline nodes (inside a paragraph) are listed without a rect.
     pub fn debug_dump(&self) -> String {
@@ -601,6 +609,45 @@ mod tests {
 
     fn batch(json: &str) -> UiBatch {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn counts_detached_nodes() {
+        let mut tree = SceneTree::new();
+        assert_eq!(tree.detached_count(), 0);
+
+        // Created but never appended.
+        let errors = tree.apply_batch(&batch(
+            r#"[
+            {"op":"createNode","id":1,"kind":"box"},
+            {"op":"createNode","id":2,"kind":"box"},
+            {"op":"appendChild","parent":0,"child":1}
+        ]"#,
+        ));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(tree.detached_count(), 1);
+
+        // A detached subtree counts every node in it.
+        let errors = tree.apply_batch(&batch(
+            r#"[
+            {"op":"createNode","id":3,"kind":"box"},
+            {"op":"createNode","id":4,"kind":"box"},
+            {"op":"appendChild","parent":3,"child":4}
+        ]"#,
+        ));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(tree.detached_count(), 3);
+
+        // Attaching it, then removing it, destroys it: nothing is left detached
+        // except node 2.
+        let errors = tree.apply_batch(&batch(
+            r#"[
+            {"op":"appendChild","parent":1,"child":3},
+            {"op":"removeChild","parent":1,"child":3}
+        ]"#,
+        ));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(tree.detached_count(), 1);
     }
 
     #[test]

@@ -9,11 +9,12 @@
   "scripts": {
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
+    "test": "pnpm -r run test",
     "dev": "pnpm --filter @electrust/app-ui run dev",
     "start": "pnpm build && cargo run -p app-shell",
     "start:debug": "pnpm build && ELECTRUST_DUMP_TREE=1 cargo run -p app-shell",
     "smoke": "pnpm build && cargo run -p app-shell -- --headless",
-    "check": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm typecheck && pnpm spec:validate",
+    "check": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm typecheck && pnpm test && pnpm spec:validate",
     "spec": "openspec list --specs",
     "spec:validate": "openspec validate --all --strict"
   },

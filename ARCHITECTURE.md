@@ -99,7 +99,10 @@ Rust. The update therefore lands in the same winit iteration as the click.
 **ADR-001: batching per commit.** One op per node would cost one V8⇄Rust crossing per
 mutation. Instead, everything is collected and sent once from `resetAfterCommit`.
 Render-phase mutations (`createInstance`, `appendInitialChild`) are queued too; the nodes
-stay *detached* until the commit attaches them to an attached parent.
+stay *detached* until the commit attaches them to an attached parent. React does not tell
+the host config when it discards a render, so `resetAfterCommit` drops the commands of
+instances created since the previous commit that still cannot reach the root: those
+nodes never cross the bridge. `--headless` fails if any native node ends up detached.
 
 **ADR-002: bridge encoding (serde_v8 today, binary later).** `#[serde] UiBatch` is simple
 and typed, and it is plenty for the MVP. If profiling demands it, we will switch to a

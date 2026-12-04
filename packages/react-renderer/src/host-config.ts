@@ -9,8 +9,10 @@
  * Render-phase work (`createInstance`, `appendInitialChild`, ...) also enqueues
  * commands: those instances only become visible when attached to the root during the
  * commit, and React guarantees the render phase of a committed tree precedes its
- * commit. Instances from discarded renders are leaked natively for now (TASKS.md,
- * Phase 1: "GC of detached nodes").
+ * commit. React does not tell the host config when it throws a render away, so every
+ * instance tracks its parent: at `resetAfterCommit`, an instance created since the
+ * previous commit that cannot reach the container belongs to a discarded render, and
+ * its commands are dropped before the batch crosses the bridge.
  */
 import { createContext } from "react";
 import type { HostConfig } from "react-reconciler";
@@ -24,15 +26,21 @@ import { ROOT_NODE_ID } from "./protocol.ts";
 export type ElementType = "box" | "text";
 export type Props = BoxProps & Record<string, unknown>;
 
+/** What an instance can be attached to. */
+type ParentInstance = Instance | Container;
+
 export interface Instance {
   readonly id: NodeId;
   readonly kind: NodeKind;
   props: Props;
+  /** Attachment as seen by the host config; `null` until appended or after removal. */
+  parent: ParentInstance | null;
 }
 export interface TextInstance {
   readonly id: NodeId;
   readonly kind: "rawText";
   text: string;
+  parent: ParentInstance | null;
 }
 export interface Container {
   readonly id: typeof ROOT_NODE_ID;
@@ -41,6 +49,8 @@ export interface Container {
   pending: UiCommand[];
   /** Live instances by id, used to route native events to their handlers. */
   readonly instances: Map<NodeId, Instance>;
+  /** Instances created since the previous commit: the candidates for discarding. */
+  created: Array<Instance | TextInstance>;
 }
 type HostContext = { insideText: boolean };
 type TimeoutHandle = unknown;
@@ -106,6 +116,55 @@ function enqueue(cmd: UiCommand): void {
   container().pending.push(cmd);
 }
 
+function attach(child: Instance | TextInstance, parent: ParentInstance): void {
+  child.parent = parent;
+}
+
+function isAttached(node: Instance | TextInstance, c: Container): boolean {
+  let parent = node.parent;
+  while (parent !== null && parent !== c) parent = (parent as Instance).parent;
+  return parent === c;
+}
+
+/** Node ids a command refers to. */
+function commandIds(cmd: UiCommand): NodeId[] {
+  switch (cmd.op) {
+    case "createNode":
+    case "updateProps":
+    case "setText":
+      return [cmd.id];
+    case "appendChild":
+    case "removeChild":
+      return [cmd.parent, cmd.child];
+    case "insertBefore":
+      return [cmd.parent, cmd.child, cmd.before];
+  }
+}
+
+/**
+ * Drops the work of discarded renders from `c.pending`: instances created since the
+ * previous commit that cannot reach the container. Returns the commands to send.
+ */
+function withoutDiscardedWork(c: Container): UiCommand[] {
+  const orphans = new Set<NodeId>();
+  for (const node of c.created) {
+    if (!isAttached(node, c)) orphans.add(node.id);
+  }
+  c.created = [];
+  if (orphans.size === 0) return c.pending;
+  for (const id of orphans) c.instances.delete(id);
+  return c.pending.filter((cmd) => {
+    const ids = commandIds(cmd);
+    const discarded = ids.filter((id) => orphans.has(id)).length;
+    if (discarded > 0 && discarded < ids.length) {
+      // Live and discarded nodes in one command: the rule above is wrong somewhere.
+      // Keep it so the native side reports the inconsistency instead of hiding it.
+      console.error("[electrust] command mixes discarded and live nodes:", cmd);
+    }
+    return discarded < ids.length;
+  });
+}
+
 export const hostConfig: HostConfig<
   ElementType,
   Props,
@@ -167,8 +226,9 @@ export const hostConfig: HostConfig<
 
   // ---- Render phase -------------------------------------------------------------
   createInstance(type, props) {
-    const instance: Instance = { id: nextId++, kind: type, props };
+    const instance: Instance = { id: nextId++, kind: type, props, parent: null };
     container().instances.set(instance.id, instance);
+    container().created.push(instance);
     enqueue({ op: "createNode", id: instance.id, kind: type, props: toWireProps(props) });
     return instance;
   },
@@ -176,12 +236,14 @@ export const hostConfig: HostConfig<
     if (!hostContext.insideText) {
       console.warn(`[electrust] text "${text}" must be wrapped in <text>`);
     }
-    const instance: TextInstance = { id: nextId++, kind: "rawText", text };
+    const instance: TextInstance = { id: nextId++, kind: "rawText", text, parent: null };
+    container().created.push(instance);
     enqueue({ op: "createNode", id: instance.id, kind: "rawText" });
     enqueue({ op: "setText", id: instance.id, text });
     return instance;
   },
   appendInitialChild(parent, child) {
+    attach(child, parent);
     enqueue({ op: "appendChild", parent: parent.id, child: child.id });
   },
   finalizeInitialChildren: () => false,
@@ -190,29 +252,35 @@ export const hostConfig: HostConfig<
   // ---- Commit phase -------------------------------------------------------------
   prepareForCommit: () => null,
   resetAfterCommit(c) {
-    if (c.pending.length === 0) return;
-    const batch = c.pending;
+    const batch = withoutDiscardedWork(c);
     c.pending = [];
+    if (batch.length === 0) return;
     c.bridge.commit(batch);
   },
   preparePortalMount: () => {},
 
   appendChild(parent, child) {
+    attach(child, parent);
     enqueue({ op: "appendChild", parent: parent.id, child: child.id });
   },
   appendChildToContainer(c, child) {
+    attach(child, c);
     enqueue({ op: "appendChild", parent: c.id, child: child.id });
   },
   insertBefore(parent, child, before) {
+    attach(child, parent);
     enqueue({ op: "insertBefore", parent: parent.id, child: child.id, before: before.id });
   },
   insertInContainerBefore(c, child, before) {
+    attach(child, c);
     enqueue({ op: "insertBefore", parent: c.id, child: child.id, before: before.id });
   },
   removeChild(parent, child) {
+    child.parent = null;
     enqueue({ op: "removeChild", parent: parent.id, child: child.id });
   },
   removeChildFromContainer(c, child) {
+    child.parent = null;
     enqueue({ op: "removeChild", parent: c.id, child: child.id });
   },
   commitUpdate(instance, _type, prevProps, nextProps) {

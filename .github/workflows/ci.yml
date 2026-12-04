@@ -36,6 +36,25 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm spec:validate
 
+  # A change is proposed, implemented and archived in the same PR, so nothing may be left
+  # under openspec/changes/ except archive/. Without this, an unarchived change can reach
+  # main and its deltas never get merged into openspec/specs/.
+  openspec-archived:
+    name: openspec archived
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: No active OpenSpec changes
+        run: |
+          active=$(find openspec/changes -mindepth 1 -maxdepth 1 -type d ! -name archive | sort)
+          if [ -n "$active" ]; then
+            for dir in $active; do
+              echo "::error file=$dir/tasks.md::OpenSpec change '$(basename "$dir")' is not archived. Run /openspec-archive-change and commit the result before merging."
+            done
+            exit 1
+          fi
+          echo "No active OpenSpec changes."
+
   # Clippy runs per OS because winit, wgpu and fontique compile different code on each.
   test:
     name: test (${{ matrix.os }})

@@ -111,6 +111,11 @@ impl SceneTree {
         self.content_rects.get(&id).copied()
     }
 
+    /// Viewport of the last layout pass, if layout has run.
+    pub(crate) fn last_viewport(&self) -> Option<Viewport> {
+        self.last_viewport
+    }
+
     /// The shaped paragraph rooted at `id`, if `id` is a paragraph root.
     pub fn paragraph(&self, id: NodeId) -> Option<&Paragraph> {
         self.text.get(id)
@@ -405,20 +410,6 @@ impl SceneTree {
     pub fn resolved_color(&self, id: NodeId) -> core_protocol::Color {
         self.inherited(id, |s| s.color)
             .unwrap_or(core_protocol::Color::BLACK)
-    }
-
-    /// Product of `opacity` over `id` and all its ancestors.
-    pub fn effective_opacity(&self, id: NodeId) -> f32 {
-        let mut opacity = 1.0;
-        let mut current = Some(id);
-        while let Some(cid) = current {
-            let Some(node) = self.nodes.get(&cid) else {
-                break;
-            };
-            opacity *= node.props.style.opacity.unwrap_or(1.0);
-            current = node.parent;
-        }
-        opacity
     }
 
     pub(crate) fn paragraph_source(&self, root: NodeId) -> ParagraphSource {

@@ -8,6 +8,7 @@ use vello::Scene;
 
 use crate::SceneTree;
 use crate::layout::Viewport;
+use crate::paint_tests::{Draw, paint};
 use crate::text::{DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, FontSource};
 
 const VIEWPORT: Viewport = Viewport {
@@ -439,6 +440,81 @@ fn paint_encodes_glyphs() {
         !scene.encoding().resources.glyph_runs.is_empty(),
         "expected at least one glyph run"
     );
+}
+
+/// Box #1 (`box_style`) > paragraph #2 > ["Hello " #3, span #4 (`span_style`) > "world" #5].
+fn span_tree(source: FontSource, box_style: &str, span_style: &str) -> SceneTree {
+    let mut tree = SceneTree::with_font_source(source);
+    apply(
+        &mut tree,
+        &format!(
+            r##"[
+            {{"op":"createNode","id":1,"kind":"box","props":{{"style":{{"flexDirection":"row","alignItems":"flex-start"{box_style}}}}}}},
+            {{"op":"createNode","id":2,"kind":"text","props":{{"style":{{"color":"#112233"}}}}}},
+            {{"op":"createNode","id":3,"kind":"rawText"}},
+            {{"op":"setText","id":3,"text":"Hello "}},
+            {{"op":"createNode","id":4,"kind":"text","props":{{"style":{{{span_style}}}}}}},
+            {{"op":"createNode","id":5,"kind":"rawText"}},
+            {{"op":"setText","id":5,"text":"world"}},
+            {{"op":"appendChild","parent":4,"child":5}},
+            {{"op":"appendChild","parent":2,"child":3}},
+            {{"op":"appendChild","parent":2,"child":4}},
+            {{"op":"appendChild","parent":1,"child":2}},
+            {{"op":"appendChild","parent":0,"child":1}}
+        ]"##
+        ),
+    );
+    tree.compute_layout(VIEWPORT).unwrap();
+    tree
+}
+
+#[test]
+fn inline_opacity_stops_at_the_paragraph_root() {
+    let tree = span_tree(FontSource::Empty, r#","opacity":0.5"#, r#""opacity":0.5"#);
+    // The box (#1) and the root (#2) are faded by layers, not by glyph color.
+    assert_eq!(tree.inline_opacity(2, 2), 1.0);
+    assert_eq!(tree.inline_opacity(4, 2), 0.5);
+}
+
+#[test]
+fn paragraph_under_translucent_box_draws_full_alpha_glyphs_in_a_layer() {
+    if !fonts_available() {
+        return;
+    }
+    let draws = paint(&span_tree(FontSource::System, r#","opacity":0.5"#, ""));
+    assert_eq!(draws.first(), Some(&Draw::BeginLayer { alpha: 0.5 }));
+    assert_eq!(draws.last(), Some(&Draw::EndLayer));
+    let glyph_alphas: Vec<u8> = draws
+        .iter()
+        .filter_map(|d| match d {
+            Draw::Color { alpha } => Some(*alpha),
+            _ => None,
+        })
+        .collect();
+    assert!(!glyph_alphas.is_empty());
+    assert!(glyph_alphas.iter().all(|a| *a == 255), "{glyph_alphas:?}");
+}
+
+#[test]
+fn translucent_inline_span_fades_only_its_glyphs() {
+    if !fonts_available() {
+        return;
+    }
+    let draws = paint(&span_tree(FontSource::System, "", r#""opacity":0.5"#));
+    assert!(
+        !draws.iter().any(|d| matches!(d, Draw::BeginLayer { .. })),
+        "inline spans never open layers: {draws:?}"
+    );
+    let alphas: Vec<u8> = draws
+        .iter()
+        .filter_map(|d| match d {
+            Draw::Color { alpha } => Some(*alpha),
+            _ => None,
+        })
+        .collect();
+    // "Hello " at full alpha, then "world" at half.
+    assert_eq!(alphas.first(), Some(&255), "{alphas:?}");
+    assert_eq!(alphas.last(), Some(&128), "{alphas:?}");
 }
 
 #[test]

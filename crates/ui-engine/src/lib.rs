@@ -25,4 +25,6 @@ pub use scene_tree::{Node, SceneTree};
 pub use vello;
 
 #[cfg(test)]
+mod paint_tests;
+#[cfg(test)]
 mod text_tests;

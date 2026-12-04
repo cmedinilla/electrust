@@ -1,12 +1,12 @@
 //! Encodes the laid-out scene tree into a Vello scene (CPU-side only).
 
-use core_protocol::{Color, NodeId, NodeKind};
+use core_protocol::{Color, NodeId, NodeKind, ROOT_NODE_ID};
 use parley::PositionedLayoutItem;
 use vello::kurbo::{Affine, Diagonal2, Rect, RoundedRect, Stroke};
-use vello::peniko::{Color as VColor, Fill};
+use vello::peniko::{Color as VColor, Fill, Mix};
 use vello::{FontEmbolden, Glyph, Scene};
 
-use crate::SceneTree;
+use crate::{Node, SceneTree};
 
 /// Outline expansion for synthetic bold, as a fraction of the font size.
 const SYNTHETIC_BOLD_EM: f64 = 0.02;
@@ -16,30 +16,66 @@ fn to_vello(c: Color, opacity: f32) -> VColor {
     VColor::from_rgba8(c.r, c.g, c.b, a)
 }
 
+/// A node's own `opacity`, clamped to [0, 1] (default 1).
+fn own_opacity(node: &Node) -> f32 {
+    node.props.style.opacity.unwrap_or(1.0).clamp(0.0, 1.0)
+}
+
+/// One step of the paint traversal.
+enum Visit {
+    Enter(NodeId),
+    /// Closes the layer opened when the matching node was entered.
+    PopLayer,
+}
+
 impl SceneTree {
     /// Appends draw commands for the whole tree to `scene`.
     ///
     /// `scale` is the window's DPI scale factor: layout is in logical px, the surface
-    /// in physical px. Opacity is currently folded into each color's alpha (no
-    /// compositing layers yet, see TASKS.md Phase 2).
+    /// in physical px. A laid-out node with 0 < opacity < 1 paints its subtree into a
+    /// Vello layer blended once with that opacity (group opacity, as in CSS); opacity 0
+    /// skips the subtree. Inline spans are faded through their glyph color instead.
     pub fn paint(&self, scene: &mut Scene, scale: f64) {
         let transform = Affine::scale(scale);
-        let mut opacity_stack: Vec<(usize, f32)> = Vec::new();
+        // Opacity must not clip overflowing children, so layers cover the whole viewport.
+        let viewport = self
+            .last_viewport()
+            .map(|v| Rect::new(0.0, 0.0, v.width as f64, v.height as f64));
 
-        self.walk(|node, depth| {
-            while opacity_stack.last().is_some_and(|(d, _)| *d >= depth) {
-                opacity_stack.pop();
-            }
-            let inherited = opacity_stack.last().map_or(1.0, |(_, o)| *o);
-            let opacity = inherited * node.props.style.opacity.unwrap_or(1.0);
-            opacity_stack.push((depth, opacity));
-
-            // Inline nodes have no rect: their glyphs were drawn with the paragraph root.
-            let Some(r) = self.layout_rect(node.id) else {
-                return;
+        let mut stack = vec![Visit::Enter(ROOT_NODE_ID)];
+        while let Some(visit) = stack.pop() {
+            let id = match visit {
+                Visit::Enter(id) => id,
+                Visit::PopLayer => {
+                    scene.pop_layer();
+                    continue;
+                }
             };
+            let Some(node) = self.node(id) else {
+                continue;
+            };
+            // Inline nodes have no rect: their glyphs are drawn with the paragraph root.
+            let Some(r) = self.layout_rect(id) else {
+                continue;
+            };
+            let opacity = own_opacity(node);
+            if opacity <= 0.0 {
+                continue;
+            }
+            if opacity < 1.0
+                && let Some(clip) = viewport
+            {
+                scene.push_layer(Fill::NonZero, Mix::Normal, opacity, transform, &clip);
+                // Below the children on the stack, so it pops after the last descendant.
+                stack.push(Visit::PopLayer);
+            }
+            // A paragraph root draws its inline subtree itself.
+            if !matches!(node.kind, NodeKind::Text | NodeKind::RawText) {
+                stack.extend(node.children.iter().rev().map(|c| Visit::Enter(*c)));
+            }
+
             if r.width <= 0.0 || r.height <= 0.0 {
-                return;
+                continue;
             }
             let rect = Rect::new(
                 r.x as f64,
@@ -52,13 +88,7 @@ impl SceneTree {
             let radius = style.border_radius.unwrap_or(0.0) as f64;
             let shape = RoundedRect::from_rect(rect, radius);
             if let Some(bg) = style.background_color {
-                scene.fill(
-                    Fill::NonZero,
-                    transform,
-                    to_vello(bg, opacity),
-                    None,
-                    &shape,
-                );
+                scene.fill(Fill::NonZero, transform, to_vello(bg, 1.0), None, &shape);
             }
             if let (Some(bw), Some(bc)) = (style.border_width, style.border_color)
                 && bw > 0.0
@@ -70,15 +100,30 @@ impl SceneTree {
                 scene.stroke(
                     &Stroke::new(bw as f64),
                     transform,
-                    to_vello(bc, opacity),
+                    to_vello(bc, 1.0),
                     None,
                     &inner,
                 );
             }
             if matches!(node.kind, NodeKind::Text | NodeKind::RawText) {
-                self.paint_paragraph(scene, scale, node.id);
+                self.paint_paragraph(scene, scale, id);
             }
-        });
+        }
+    }
+
+    /// Product of the opacity of `span` and of each inline ancestor up to, but not
+    /// including, the paragraph `root` (whose fade comes from layers).
+    pub(crate) fn inline_opacity(&self, span: NodeId, root: NodeId) -> f32 {
+        let mut opacity = 1.0;
+        let mut current = Some(span);
+        while let Some(id) = current.filter(|id| *id != root) {
+            let Some(node) = self.node(id) else {
+                break;
+            };
+            opacity *= own_opacity(node);
+            current = node.parent;
+        }
+        opacity
     }
 
     /// Draws the glyphs of the paragraph rooted at `root` inside its content box.
@@ -104,7 +149,7 @@ impl SceneTree {
                     .unwrap_or(root);
                 let color = to_vello(
                     self.resolved_color(span_node),
-                    self.effective_opacity(span_node),
+                    self.inline_opacity(span_node, root),
                 );
                 coords.clear();
                 coords.extend(run.normalized_coords().iter().map(|c| c.to_bits()));

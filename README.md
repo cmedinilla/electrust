@@ -102,6 +102,10 @@ Changes in behavior follow the [OpenSpec](https://github.com/Fission-AI/OpenSpec
 (propose → apply → archive). Read [`AGENTS.md`](./AGENTS.md) for the project's conventions and invariants, and run
 `pnpm check && pnpm smoke` before opening a PR.
 
+A PR can only be merged once its OpenSpec change is archived: archive it in the same PR
+(`/openspec-archive-change`) so that nothing is left under `openspec/changes/` except
+`archive/`. The required CI check `openspec archived` blocks the merge otherwise.
+
 ## License
 
 MIT OR Apache-2.0.

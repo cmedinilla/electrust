@@ -35,6 +35,10 @@ Behavior is specified with [OpenSpec](https://github.com/Fission-AI/OpenSpec) in
 - Any change in behavior goes through an OpenSpec change. Run `/openspec-propose`
   (proposal, delta specs, design, tasks), then `/openspec-apply-change`, then
   `/openspec-archive-change`, which merges the deltas into `openspec/specs/`.
+- **A PR cannot be merged until its change is archived.** Propose, apply and archive in
+  the same PR: nothing may be left under `openspec/changes/` except `archive/`. The
+  required CI check `openspec archived` fails otherwise, and the `main` ruleset blocks the
+  merge. Commit the archive (moved change + synced `openspec/specs/`) before merging.
 - Specs describe observable behavior (requirements with `SHALL` + scenarios), not
   implementation details. Keep them true: if the code and a spec disagree, either the
   code is wrong or the change was missing a spec update.

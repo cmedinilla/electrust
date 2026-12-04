@@ -1,6 +1,6 @@
 //! Encodes the laid-out scene tree into a Vello scene (CPU-side only).
 
-use core_protocol::{Color, NodeId, NodeKind, ROOT_NODE_ID};
+use core_protocol::{Color, NodeId, NodeKind, Overflow, ROOT_NODE_ID};
 use parley::PositionedLayoutItem;
 use vello::kurbo::{Affine, Diagonal2, Rect, RoundedRect, Stroke};
 use vello::peniko::{Color as VColor, Fill, Mix};
@@ -35,9 +35,12 @@ impl SceneTree {
     /// in physical px. A laid-out node with 0 < opacity < 1 paints its subtree into a
     /// Vello layer blended once with that opacity (group opacity, as in CSS); opacity 0
     /// skips the subtree. Inline spans are faded through their glyph color instead.
+    /// A node with `overflow: hidden` draws its background and border, then clips its
+    /// children (or its glyphs) to its rounded padding box with a Vello clip layer.
     pub fn paint(&self, scene: &mut Scene, scale: f64) {
         let transform = Affine::scale(scale);
-        // Opacity must not clip overflowing children, so layers cover the whole viewport.
+        // Opacity must not clip overflowing children, so groups of nodes that do not clip
+        // cover the whole viewport.
         let viewport = self
             .last_viewport()
             .map(|v| Rect::new(0.0, 0.0, v.width as f64, v.height as f64));
@@ -62,19 +65,11 @@ impl SceneTree {
             if opacity <= 0.0 {
                 continue;
             }
-            if opacity < 1.0
-                && let Some(clip) = viewport
-            {
-                scene.push_layer(Fill::NonZero, Mix::Normal, opacity, transform, &clip);
-                // Below the children on the stack, so it pops after the last descendant.
-                stack.push(Visit::PopLayer);
-            }
-            // A paragraph root draws its inline subtree itself.
-            if !matches!(node.kind, NodeKind::Text | NodeKind::RawText) {
-                stack.extend(node.children.iter().rev().map(|c| Visit::Enter(*c)));
-            }
-
-            if r.width <= 0.0 || r.height <= 0.0 {
+            let style = &node.props.style;
+            let has_size = r.width > 0.0 && r.height > 0.0;
+            let clips = style.overflow == Some(Overflow::Hidden);
+            if clips && !has_size {
+                // Everything inside would be clipped away.
                 continue;
             }
             let rect = Rect::new(
@@ -83,29 +78,71 @@ impl SceneTree {
                 (r.x + r.width) as f64,
                 (r.y + r.height) as f64,
             );
-            let style = &node.props.style;
-
             let radius = style.border_radius.unwrap_or(0.0) as f64;
             let shape = RoundedRect::from_rect(rect, radius);
-            if let Some(bg) = style.background_color {
-                scene.fill(Fill::NonZero, transform, to_vello(bg, 1.0), None, &shape);
+            let border = style.border_width.filter(|w| *w > 0.0).unwrap_or(0.0) as f64;
+            // The padding box (inside the border) with the inner radius, as in CSS. `None`
+            // when the border leaves no room, so the content is fully clipped.
+            let clip = if clips {
+                let inner = rect.inset(-border);
+                (inner.width() > 0.0 && inner.height() > 0.0)
+                    .then(|| RoundedRect::from_rect(inner, (radius - border).max(0.0)))
+            } else {
+                None
+            };
+            let content_visible = !clips || clip.is_some();
+
+            if opacity < 1.0 {
+                // A clipping node shows nothing outside its border box, so its group can
+                // be that tight; otherwise overflowing children need the whole viewport.
+                let pushed = if clips {
+                    scene.push_layer(Fill::NonZero, Mix::Normal, opacity, transform, &shape);
+                    true
+                } else if let Some(viewport) = viewport {
+                    scene.push_layer(Fill::NonZero, Mix::Normal, opacity, transform, &viewport);
+                    true
+                } else {
+                    false
+                };
+                if pushed {
+                    // Below the children on the stack, so it pops after the last descendant.
+                    stack.push(Visit::PopLayer);
+                }
             }
-            if let (Some(bw), Some(bc)) = (style.border_width, style.border_color)
-                && bw > 0.0
-            {
-                // Stroke is centered on the path: inset by half the width so the border
-                // stays inside the border box like CSS.
-                let half = bw as f64 / 2.0;
-                let inner = RoundedRect::from_rect(rect.inset(-half), (radius - half).max(0.0));
-                scene.stroke(
-                    &Stroke::new(bw as f64),
-                    transform,
-                    to_vello(bc, 1.0),
-                    None,
-                    &inner,
-                );
+            if clip.is_some() {
+                stack.push(Visit::PopLayer);
             }
-            if matches!(node.kind, NodeKind::Text | NodeKind::RawText) {
+            // A paragraph root draws its inline subtree itself.
+            let is_paragraph = matches!(node.kind, NodeKind::Text | NodeKind::RawText);
+            if !is_paragraph && content_visible {
+                stack.extend(node.children.iter().rev().map(|c| Visit::Enter(*c)));
+            }
+
+            if has_size {
+                if let Some(bg) = style.background_color {
+                    scene.fill(Fill::NonZero, transform, to_vello(bg, 1.0), None, &shape);
+                }
+                if let Some(bc) = style.border_color
+                    && border > 0.0
+                {
+                    // Stroke is centered on the path: inset by half the width so the
+                    // border stays inside the border box like CSS.
+                    let half = border / 2.0;
+                    let inner = RoundedRect::from_rect(rect.inset(-half), (radius - half).max(0.0));
+                    scene.stroke(
+                        &Stroke::new(border),
+                        transform,
+                        to_vello(bc, 1.0),
+                        None,
+                        &inner,
+                    );
+                }
+            }
+            // After the node's own background and border, which the clip must not cut.
+            if let Some(clip) = &clip {
+                scene.push_clip_layer(Fill::NonZero, transform, clip);
+            }
+            if is_paragraph && has_size && content_visible {
                 self.paint_paragraph(scene, scale, id);
             }
         }

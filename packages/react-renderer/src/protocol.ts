@@ -47,6 +47,8 @@ export interface Style {
   borderWidth?: number;
   borderColor?: Color;
   opacity?: number;
+  /** Clips children (and a paragraph's glyphs) to the padding box. `scroll` is not supported yet. */
+  overflow?: "visible" | "hidden";
   // Text (shaped by the native text engine)
   color?: Color;
   fontSize?: number;

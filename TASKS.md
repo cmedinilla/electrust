@@ -43,7 +43,7 @@ React sends a batch of nodes to `ui-engine`.
 - [x] Rectangles with `borderRadius`, `backgroundColor`, `borderWidth`/`borderColor` in Vello
 - [x] Re-layout only when something changed or the viewport changed (`generation`, `layout_dirty`)
 - [x] Real opacity with `push_layer` (today it is multiplied into each color's alpha)
-- [ ] `overflow: hidden` / clipping with Vello layers and radii
+- [x] `overflow: hidden` / clipping with Vello layers and radii
 - [ ] Scroll containers (`overflow: scroll`) with Taffy offsets
 - [ ] CSS Grid (`display: grid`, `gridTemplateColumns`, ...) in the protocol
 - [ ] `position: absolute`, `inset`, `zIndex` (paint order ≠ tree order)

@@ -2,6 +2,7 @@
 
 use core_protocol as proto;
 use taffy::prelude::*;
+use taffy::{Overflow, Point};
 
 /// Window content size in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -124,6 +125,13 @@ pub(crate) fn to_taffy(_kind: proto::NodeKind, style: &proto::Style) -> Style {
             proto::JustifyContent::SpaceBetween => JustifyContent::SPACE_BETWEEN,
             proto::JustifyContent::SpaceAround => JustifyContent::SPACE_AROUND,
             proto::JustifyContent::SpaceEvenly => JustifyContent::SPACE_EVENLY,
+        };
+    }
+    if style.overflow == Some(proto::Overflow::Hidden) {
+        // `Hidden` (not `Clip`) so a flex item's automatic minimum size is 0, as in CSS.
+        s.overflow = Point {
+            x: Overflow::Hidden,
+            y: Overflow::Hidden,
         };
     }
     s

@@ -251,6 +251,9 @@ pub struct Style {
     pub border_color: Option<Color>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f32>,
+    /// Whether children (and a paragraph's glyphs) are clipped to the padding box.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overflow: Option<Overflow>,
 
     // ---- Text (→ ui-engine text engine) ----
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -351,6 +354,15 @@ pub enum FontStyle {
     #[default]
     Normal,
     Italic,
+}
+
+/// CSS `overflow`, one value for both axes. An enum so `scroll` can join it later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Overflow {
+    #[default]
+    Visible,
+    Hidden,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -466,5 +478,28 @@ mod tests {
         let resized = style(r##"{"fontSize":16,"color":"#000000"}"##).unwrap();
         assert!(!base.text_shaping_differs(&recolored));
         assert!(base.text_shaping_differs(&resized));
+    }
+
+    #[test]
+    fn overflow_values() {
+        assert_eq!(
+            style(r#"{"overflow":"hidden"}"#).unwrap().overflow,
+            Some(Overflow::Hidden)
+        );
+        assert_eq!(
+            style(r#"{"overflow":"visible"}"#).unwrap().overflow,
+            Some(Overflow::Visible)
+        );
+        // Not supported yet: rejected like any other invalid enum value.
+        assert!(style(r#"{"overflow":"scroll"}"#).is_err());
+        assert_eq!(serde_json::to_string(&Style::default()).unwrap(), "{}");
+        let hidden = Style {
+            overflow: Some(Overflow::Hidden),
+            ..Style::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&hidden).unwrap(),
+            r#"{"overflow":"hidden"}"#
+        );
     }
 }

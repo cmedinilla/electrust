@@ -90,8 +90,9 @@ The expected behavior of each part is specified in [`openspec/specs/`](./openspe
 
 `style` supports: `width`, `height`, `minWidth`, `minHeight`, `flexDirection`, `flexGrow`,
 `flexShrink`, `alignItems`, `justifyContent`, `gap`, `padding`, `margin`,
-`backgroundColor`, `borderRadius`, `borderWidth`, `borderColor`, `opacity`, `color`,
-`fontSize`. Dimensions take numbers (logical px), `"50%"` or `"auto"`. Colors take `#rgb`, `#rrggbb` or `#rrggbbaa`.
+`backgroundColor`, `borderRadius`, `borderWidth`, `borderColor`, `opacity`, `overflow`
+(`"visible"` or `"hidden"`), `color`, `fontSize`, `fontFamily`, `fontWeight`, `fontStyle`,
+`lineHeight`, `letterSpacing`, `textAlign`. Dimensions take numbers (logical px), `"50%"` or `"auto"`. Colors take `#rgb`, `#rrggbb` or `#rrggbbaa`.
 
 There is no DOM: `<div>` and browser APIs fail to compile.
 

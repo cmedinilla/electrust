@@ -528,3 +528,26 @@ fn set_text_on_inline_run_updates_paragraph() {
     tree.compute_layout(VIEWPORT).unwrap();
     assert_eq!(tree.paragraph(2).unwrap().text(), "Clicks: 3");
 }
+
+#[test]
+fn clipping_paragraph_draws_its_glyphs_inside_a_clip() {
+    if !fonts_available() {
+        return;
+    }
+    // A long word overflows the 20px-wide paragraph.
+    let tree = paragraph_tree(
+        FontSource::System,
+        "",
+        r#""width":20,"overflow":"hidden""#,
+        "Supercalifragilistic",
+    );
+    let draws = paint(&tree);
+    assert_eq!(draws.first(), Some(&Draw::BeginClip), "{draws:?}");
+    assert_eq!(draws.last(), Some(&Draw::EndLayer), "{draws:?}");
+    assert!(
+        draws[1..draws.len() - 1]
+            .iter()
+            .all(|d| matches!(d, Draw::Color { .. })),
+        "glyph runs sit inside the clip: {draws:?}"
+    );
+}

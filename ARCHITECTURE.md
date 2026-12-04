@@ -141,9 +141,14 @@ inside it or on an ancestor). Taffy's measure function only re-breaks lines, and
 layout each paragraph is re-broken and aligned at its final content width. The glyph
 brush is a span index, so `color` and `opacity` are resolved at paint time and never
 re-shape. Opacity is group opacity: `paint.rs` wraps the subtree of every laid-out node
-with 0 < `opacity` < 1 in a Vello layer (`push_layer`, viewport-sized clip) blended once,
-and skips subtrees with opacity 0. Only an inline span's own opacity, which cannot have a
-layer of its own, is multiplied into its glyph color. `paint.rs` passes parley's fonts straight to `Scene::draw_glyphs`: parley 0.14
+with 0 < `opacity` < 1 in a Vello layer (`push_layer`) blended once, and skips subtrees
+with opacity 0. The layer covers the viewport, or only the node's rounded border box when
+the node also clips. Only an inline span's own opacity, which cannot have a layer of its
+own, is multiplied into its glyph color. `overflow: hidden` draws the node's background
+and border, then pushes a `push_clip_layer` with its padding box (radius
+`borderRadius - borderWidth`) around its children or glyphs; a node with an empty padding
+box skips its content. Taffy gets `Overflow::Hidden`, so such a flex item can shrink below
+its content. `paint.rs` passes parley's fonts straight to `Scene::draw_glyphs`: parley 0.14
 and Vello 0.12 share `peniko`, `skrifa` and `FontData`.
 
 ## Subsystem status
@@ -153,7 +158,7 @@ and Vello 0.12 share `peniko`, `skrifa` and `FontData`.
 | Protocol + wire format tests | ✅ |
 | deno_core extension, timers, console, event bridge | ✅ (round-trip test) |
 | SceneTree + Taffy + hit-testing | ✅ (unit tests) |
-| Painting rounded rectangles, borders, group opacity (Vello layers) | ✅ basic |
+| Painting rounded rectangles, borders, group opacity and `overflow: hidden` clipping (Vello layers) | ✅ basic, no scrolling yet |
 | Text: parley shaping, inline spans, wrapping, alignment, glyphs via `draw_glyphs` | ✅ system fonts only, no bundled fonts or selection yet |
 | click / pointer down/up / enter/leave events | ✅ basic, no bubbling |
 | HMR, asset bundling, accessibility | ⏳ Phase 5 |

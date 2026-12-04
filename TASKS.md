@@ -25,7 +25,7 @@ React sends a batch of nodes to `ui-engine`.
 - [x] CI (GitHub Actions) on macOS/Linux/Windows: `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `pnpm typecheck`, `pnpm build`, `electrust --headless`
 - [x] Cache the V8 binary in CI (covered by `Swatinem/rust-cache`: the lib is bundled into the cached v8 rlib)
 - [x] GC native *detached* nodes created by discarded renders (concurrent mode / Suspense)
-- [ ] Multiple roots / windows (a `Container` per window instead of the global `activeContainer`)
+- [x] Multiple roots / windows (a `Container` per window instead of the global `activeContainer`)
 - [ ] `HostConfig` unit tests with a fake `NativeBridge` (vitest)
 - [ ] Map JS stack traces through the Vite sourcemap
 

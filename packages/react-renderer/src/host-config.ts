@@ -13,6 +13,10 @@
  * instance tracks its parent: at `resetAfterCommit`, an instance created since the
  * previous commit that cannot reach the container belongs to a discarded render, and
  * its commands are dropped before the batch crosses the bridge.
+ *
+ * There is no global "current root": React passes the root container to every
+ * container method and to `createInstance`, and each instance records its container,
+ * so several roots (one per window) never mix commands or instances.
  */
 import { createContext } from "react";
 import type { HostConfig } from "react-reconciler";
@@ -20,7 +24,7 @@ import { DefaultEventPriority, NoEventPriority } from "react-reconciler/constant
 
 import type { NativeBridge } from "./bridge.ts";
 import type { BoxProps } from "./jsx.ts";
-import type { EventKind, NodeId, NodeKind, UiCommand, WireProps } from "./protocol.ts";
+import type { EventKind, NodeId, NodeKind, UiCommand, WindowId, WireProps } from "./protocol.ts";
 import { ROOT_NODE_ID } from "./protocol.ts";
 
 export type ElementType = "box" | "text";
@@ -35,16 +39,23 @@ export interface Instance {
   props: Props;
   /** Attachment as seen by the host config; `null` until appended or after removal. */
   parent: ParentInstance | null;
+  /** The root this instance was created for. */
+  readonly container: Container;
 }
 export interface TextInstance {
   readonly id: NodeId;
   readonly kind: "rawText";
   text: string;
   parent: ParentInstance | null;
+  readonly container: Container;
 }
+/** One root: the root node (`0`) of one window. */
 export interface Container {
   readonly id: typeof ROOT_NODE_ID;
+  readonly window: WindowId;
   readonly bridge: NativeBridge;
+  /** The window is gone (or going): commits are dropped instead of sent. */
+  closed: boolean;
   /** Mutations accumulated during the current render + commit. */
   pending: UiCommand[];
   /** Live instances by id, used to route native events to their handlers. */
@@ -99,21 +110,12 @@ function propsChanged(prev: Props, next: Props): boolean {
   );
 }
 
+// One counter for every root, so node ids are unique across windows.
 let nextId: NodeId = ROOT_NODE_ID + 1;
 let currentUpdatePriority: number = NoEventPriority;
-let activeContainer: Container | null = null;
 
-/** The container currently being rendered (single-root renderer for now). */
-function container(): Container {
-  if (!activeContainer) throw new Error("[electrust] no active root container");
-  return activeContainer;
-}
-export function setActiveContainer(c: Container): void {
-  activeContainer = c;
-}
-
-function enqueue(cmd: UiCommand): void {
-  container().pending.push(cmd);
+function enqueue(c: Container, cmd: UiCommand): void {
+  c.pending.push(cmd);
 }
 
 function attach(child: Instance | TextInstance, parent: ParentInstance): void {
@@ -225,26 +227,32 @@ export const hostConfig: HostConfig<
     (console as unknown as Record<string, (...a: unknown[]) => void>)[methodName]!.bind(console, ...args),
 
   // ---- Render phase -------------------------------------------------------------
-  createInstance(type, props) {
-    const instance: Instance = { id: nextId++, kind: type, props, parent: null };
-    container().instances.set(instance.id, instance);
-    container().created.push(instance);
-    enqueue({ op: "createNode", id: instance.id, kind: type, props: toWireProps(props) });
+  createInstance(type, props, c) {
+    const instance: Instance = { id: nextId++, kind: type, props, parent: null, container: c };
+    c.instances.set(instance.id, instance);
+    c.created.push(instance);
+    enqueue(c, { op: "createNode", id: instance.id, kind: type, props: toWireProps(props) });
     return instance;
   },
-  createTextInstance(text, _root, hostContext) {
+  createTextInstance(text, c, hostContext) {
     if (!hostContext.insideText) {
       console.warn(`[electrust] text "${text}" must be wrapped in <text>`);
     }
-    const instance: TextInstance = { id: nextId++, kind: "rawText", text, parent: null };
-    container().created.push(instance);
-    enqueue({ op: "createNode", id: instance.id, kind: "rawText" });
-    enqueue({ op: "setText", id: instance.id, text });
+    const instance: TextInstance = {
+      id: nextId++,
+      kind: "rawText",
+      text,
+      parent: null,
+      container: c,
+    };
+    c.created.push(instance);
+    enqueue(c, { op: "createNode", id: instance.id, kind: "rawText" });
+    enqueue(c, { op: "setText", id: instance.id, text });
     return instance;
   },
   appendInitialChild(parent, child) {
     attach(child, parent);
-    enqueue({ op: "appendChild", parent: parent.id, child: child.id });
+    enqueue(parent.container, { op: "appendChild", parent: parent.id, child: child.id });
   },
   finalizeInitialChildren: () => false,
   shouldSetTextContent: () => false,
@@ -254,69 +262,74 @@ export const hostConfig: HostConfig<
   resetAfterCommit(c) {
     const batch = withoutDiscardedWork(c);
     c.pending = [];
-    if (batch.length === 0) return;
-    c.bridge.commit(batch);
+    // A closed root's window no longer exists natively: its unmount commit is dropped.
+    if (batch.length === 0 || c.closed) return;
+    c.bridge.commit(c.window, batch);
   },
   preparePortalMount: () => {},
 
   appendChild(parent, child) {
     attach(child, parent);
-    enqueue({ op: "appendChild", parent: parent.id, child: child.id });
+    enqueue(parent.container, { op: "appendChild", parent: parent.id, child: child.id });
   },
   appendChildToContainer(c, child) {
     attach(child, c);
-    enqueue({ op: "appendChild", parent: c.id, child: child.id });
+    enqueue(c, { op: "appendChild", parent: c.id, child: child.id });
   },
   insertBefore(parent, child, before) {
     attach(child, parent);
-    enqueue({ op: "insertBefore", parent: parent.id, child: child.id, before: before.id });
+    enqueue(parent.container, { op: "insertBefore", parent: parent.id, child: child.id, before: before.id });
   },
   insertInContainerBefore(c, child, before) {
     attach(child, c);
-    enqueue({ op: "insertBefore", parent: c.id, child: child.id, before: before.id });
+    enqueue(c, { op: "insertBefore", parent: c.id, child: child.id, before: before.id });
   },
   removeChild(parent, child) {
     child.parent = null;
-    enqueue({ op: "removeChild", parent: parent.id, child: child.id });
+    enqueue(parent.container, { op: "removeChild", parent: parent.id, child: child.id });
   },
   removeChildFromContainer(c, child) {
     child.parent = null;
-    enqueue({ op: "removeChild", parent: c.id, child: child.id });
+    enqueue(c, { op: "removeChild", parent: c.id, child: child.id });
   },
   commitUpdate(instance, _type, prevProps, nextProps) {
     // Always keep the latest handlers in JS; only cross the bridge if needed.
     instance.props = nextProps;
     if (propsChanged(prevProps, nextProps)) {
-      enqueue({ op: "updateProps", id: instance.id, props: toWireProps(nextProps) });
+      enqueue(instance.container, {
+        op: "updateProps",
+        id: instance.id,
+        props: toWireProps(nextProps),
+      });
     }
   },
   commitTextUpdate(textInstance, _old, newText) {
     textInstance.text = newText;
-    enqueue({ op: "setText", id: textInstance.id, text: newText });
+    enqueue(textInstance.container, { op: "setText", id: textInstance.id, text: newText });
   },
   commitMount: () => {},
   resetTextContent: () => {},
   clearContainer: () => {},
   detachDeletedInstance(instance) {
-    container().instances.delete(instance.id);
+    instance.container.instances.delete(instance.id);
   },
 
   // Suspense visibility: approximated via opacity until `display: none` lands.
   hideInstance(instance) {
-    enqueue({
+    enqueue(instance.container, {
       op: "updateProps",
       id: instance.id,
       props: toWireProps({ ...instance.props, style: { ...instance.props.style, opacity: 0 } }),
     });
   },
   unhideInstance(instance, props) {
-    enqueue({ op: "updateProps", id: instance.id, props: toWireProps(props) });
+    enqueue(instance.container, { op: "updateProps", id: instance.id, props: toWireProps(props) });
   },
   hideTextInstance(t) {
-    enqueue({ op: "setText", id: t.id, text: "" });
+    enqueue(t.container, { op: "setText", id: t.id, text: "" });
   },
   unhideTextInstance(t, text) {
-    enqueue({ op: "setText", id: t.id, text });
+    enqueue(t.container, { op: "setText", id: t.id, text });
   },
 
   // ---- Unsupported features (no DOM, no focus/blur scopes yet) -------------------

@@ -7,26 +7,31 @@
 //! never depend on `deno_core`, `taffy`, `vello` or `winit`, so both sides of the bridge
 //! can evolve independently.
 //!
-//! * JS → Rust: a [`UiBatch`] (`Vec<UiCommand>`) produced once per React commit.
-//! * Rust → JS: [`UiEvent`]s produced by hit-testing native input.
+//! * JS → Rust: a [`UiBatch`] (`Vec<UiCommand>`) per React commit, for one window, plus
+//!   requests to open ([`WindowOptions`]) and close windows.
+//! * Rust → JS: [`UiEvent`]s produced by hit-testing native input, and [`WindowEvent`]s.
 //!
 //! The TypeScript mirror of these types lives in
 //! `packages/react-renderer/src/protocol.ts` and **must be kept in sync**.
 
 mod style;
+mod window;
 
 pub use style::{
     AlignItems, Color, ColorParseError, Dimension, DimensionParseError, Edges, FlexDirection,
     FontStyle, FontWeight, FontWeightParseError, JustifyContent, LineHeight, LineHeightParseError,
     Overflow, Style, TextAlign,
 };
+pub use window::{
+    MAIN_WINDOW_ID, WindowEvent, WindowEventKind, WindowId, WindowOptions, WindowSizeError,
+};
 
 use serde::{Deserialize, Serialize};
 
 /// Identifier of a node in the retained scene tree.
 ///
-/// Allocated by the JS side (monotonic counter). [`ROOT_NODE_ID`] is reserved for the
-/// window's root container, which always exists natively.
+/// Allocated by the JS side (monotonic counter), unique across windows. [`ROOT_NODE_ID`]
+/// is reserved for each window's root container, which exists natively with the window.
 pub type NodeId = u32;
 
 /// The node id of the implicit root container (the window content area).
@@ -114,6 +119,8 @@ pub enum PointerButton {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiEvent {
+    /// The window the input happened in.
+    pub window: WindowId,
     /// The deepest node under the pointer that listens to `kind`.
     pub target: NodeId,
     pub kind: EventKind,
@@ -161,6 +168,7 @@ mod tests {
     #[test]
     fn serializes_event_for_js() {
         let ev = UiEvent {
+            window: MAIN_WINDOW_ID,
             target: 4,
             kind: EventKind::Click,
             x: 1.0,
@@ -170,7 +178,7 @@ mod tests {
         let json = serde_json::to_string(&ev).unwrap();
         assert_eq!(
             json,
-            r#"{"target":4,"kind":"click","x":1.0,"y":2.0,"button":"primary"}"#
+            r#"{"window":0,"target":4,"kind":"click","x":1.0,"y":2.0,"button":"primary"}"#
         );
     }
 }

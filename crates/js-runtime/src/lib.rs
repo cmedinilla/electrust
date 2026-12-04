@@ -2,9 +2,9 @@
 //!
 //! Hosts the React application inside an embedded V8 isolate (`deno_core`).
 //!
-//! * Registers the `electrust_ui` extension: the `op_commit_ui_batch` op (one call per
-//!   React commit) plus a tiny bootstrap that provides `console`, timers and the event
-//!   bridge (`globalThis.__electrust`).
+//! * Registers the `electrust_ui` extension: `op_commit_ui_batch` (one call per React
+//!   commit), `op_open_window` / `op_close_window`, plus a tiny bootstrap that provides
+//!   `console`, timers and the event bridge (`globalThis.__electrust`).
 //! * Loads the Vite-built ES module bundle.
 //! * Exposes a non-blocking [`UiRuntime::tick`] so the windowing event loop (owned by
 //!   `app-shell`) can pump JS without ever blocking on it.
@@ -19,25 +19,43 @@ use std::rc::Rc;
 use std::task::{Context, Poll};
 
 use anyhow::Context as _;
-use core_protocol::{UiBatch, UiEvent};
+use core_protocol::{UiBatch, UiEvent, WindowEvent, WindowId, WindowOptions};
 use deno_core::{JsRuntime, ModuleSpecifier, PollEventLoopOptions, RuntimeOptions};
 
 pub use ops::electrust_ui;
 
-/// Batches committed by React that the UI engine has not consumed yet.
+/// A request from JS to the host, in the order JS made it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HostMessage {
+    /// One React commit for `window`.
+    Batch {
+        window: WindowId,
+        batch: UiBatch,
+    },
+    OpenWindow {
+        id: WindowId,
+        options: WindowOptions,
+    },
+    CloseWindow {
+        id: WindowId,
+    },
+}
+
+/// Host messages that the shell has not consumed yet. One queue for every kind, so a
+/// window is always opened before its first batch and closed after its last one.
 ///
-/// Shared between the op (writer, inside V8) and the host (reader). Both run on the
+/// Shared between the ops (writer, inside V8) and the host (reader). Both run on the
 /// same thread, so `Rc<RefCell<_>>` is enough: no locking on the hot path.
 #[derive(Clone, Default)]
-pub struct BatchQueue(Rc<RefCell<Vec<UiBatch>>>);
+pub struct HostQueue(Rc<RefCell<Vec<HostMessage>>>);
 
-impl BatchQueue {
-    pub(crate) fn push(&self, batch: UiBatch) {
-        self.0.borrow_mut().push(batch);
+impl HostQueue {
+    pub(crate) fn push(&self, message: HostMessage) {
+        self.0.borrow_mut().push(message);
     }
 
-    /// Takes every pending batch, oldest first.
-    pub fn drain(&self) -> Vec<UiBatch> {
+    /// Takes every pending message, oldest first.
+    pub fn drain(&self) -> Vec<HostMessage> {
         std::mem::take(&mut *self.0.borrow_mut())
     }
 
@@ -56,22 +74,22 @@ pub enum JsLoopState {
 /// The React-hosting V8 runtime.
 pub struct UiRuntime {
     js: JsRuntime,
-    batches: BatchQueue,
+    queue: HostQueue,
 }
 
 impl UiRuntime {
     pub fn new() -> Self {
-        let batches = BatchQueue::default();
+        let queue = HostQueue::default();
         let js = JsRuntime::new(RuntimeOptions {
-            extensions: vec![electrust_ui::init(batches.clone())],
+            extensions: vec![electrust_ui::init(queue.clone())],
             ..Default::default()
         });
-        Self { js, batches }
+        Self { js, queue }
     }
 
-    /// Handle to the queue of committed UI batches.
-    pub fn batches(&self) -> &BatchQueue {
-        &self.batches
+    /// Handle to the queue of batches and window requests sent by JS.
+    pub fn messages(&self) -> &HostQueue {
+        &self.queue
     }
 
     /// Loads and evaluates a self-contained ES module bundle (no external imports),
@@ -133,6 +151,19 @@ impl UiRuntime {
         Ok(())
     }
 
+    /// Delivers a window event (`globalThis.__electrust.dispatchWindowEvent`), for
+    /// example a window the user closed. JS listeners run before this returns.
+    pub fn dispatch_window_event(&mut self, event: &WindowEvent) -> anyhow::Result<()> {
+        let payload = serde_json::to_string(event)?;
+        self.js
+            .execute_script(
+                "electrust:dispatch-window",
+                format!("globalThis.__electrust.dispatchWindowEvent({payload})"),
+            )
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(())
+    }
+
     /// Escape hatch for embedder scripts (debug consoles, tests).
     pub fn execute_script(&mut self, name: &'static str, code: String) -> anyhow::Result<()> {
         self.js
@@ -151,34 +182,46 @@ impl Default for UiRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core_protocol::{EventKind, UiCommand};
+    use core_protocol::{EventKind, MAIN_WINDOW_ID, UiCommand, WindowEventKind};
+
+    async fn runtime_with(code: &str) -> UiRuntime {
+        let mut rt = UiRuntime::new();
+        let spec = deno_core::resolve_url("file:///test/app.js").unwrap();
+        rt.load_bundle(&spec, code.to_string()).await.unwrap();
+        futures_poll_until_idle(&mut rt).await;
+        rt
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn ops_receive_batches_and_events_round_trip() {
-        let mut rt = UiRuntime::new();
-        let spec = deno_core::resolve_url("file:///test/app.js").unwrap();
-        let code = r#"
+        let mut rt = runtime_with(
+            r#"
             let clicks = 0;
             globalThis.__electrust.onEvent((ev) => {
                 clicks++;
-                Deno.core.ops.op_commit_ui_batch([{ op: "setText", id: 2, text: `clicks=${clicks}:${ev.kind}` }]);
+                Deno.core.ops.op_commit_ui_batch(ev.window, [{ op: "setText", id: 2, text: `clicks=${clicks}:${ev.kind}` }]);
             });
             setTimeout(() => {
-                Deno.core.ops.op_commit_ui_batch([
+                Deno.core.ops.op_commit_ui_batch(0, [
                     { op: "createNode", id: 1, kind: "box", props: { style: { width: 10 }, listeners: ["click"] } },
                     { op: "appendChild", parent: 0, child: 1 },
                 ]);
+                Deno.core.ops.op_commit_ui_batch(0, []);
             }, 1);
-        "#;
-        rt.load_bundle(&spec, code.to_string()).await.unwrap();
-        // Let the timer fire.
-        futures_poll_until_idle(&mut rt).await;
+        "#,
+        )
+        .await;
 
-        let batches = rt.batches().drain();
-        assert_eq!(batches.len(), 1);
-        assert!(matches!(batches[0][0], UiCommand::CreateNode { id: 1, .. }));
+        let messages = rt.messages().drain();
+        assert_eq!(messages.len(), 1, "empty batches are not queued");
+        let HostMessage::Batch { window, batch } = &messages[0] else {
+            panic!("unexpected {messages:?}");
+        };
+        assert_eq!(*window, MAIN_WINDOW_ID);
+        assert!(matches!(batch[0], UiCommand::CreateNode { id: 1, .. }));
 
         rt.dispatch_event(&UiEvent {
+            window: MAIN_WINDOW_ID,
             target: 1,
             kind: EventKind::Click,
             x: 0.0,
@@ -186,14 +229,78 @@ mod tests {
             button: None,
         })
         .unwrap();
-        let batches = rt.batches().drain();
         assert_eq!(
-            batches[0][0],
-            UiCommand::SetText {
-                id: 2,
-                text: "clicks=1:click".into()
+            rt.messages().drain(),
+            vec![HostMessage::Batch {
+                window: MAIN_WINDOW_ID,
+                batch: vec![UiCommand::SetText {
+                    id: 2,
+                    text: "clicks=1:click".into()
+                }]
+            }]
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn window_requests_and_batches_drain_in_order() {
+        let rt = runtime_with(
+            r#"
+            Deno.core.ops.op_open_window(1, { title: "Details" });
+            Deno.core.ops.op_commit_ui_batch(1, [{ op: "createNode", id: 7, kind: "box" }]);
+            Deno.core.ops.op_close_window(1);
+            let threw = false;
+            try { Deno.core.ops.op_open_window(2, { width: 0 }); } catch { threw = true; }
+            if (!threw) throw new Error("invalid options did not throw");
+        "#,
+        )
+        .await;
+        let messages = rt.messages().drain();
+        assert_eq!(messages.len(), 3, "{messages:?}");
+        assert_eq!(
+            messages[0],
+            HostMessage::OpenWindow {
+                id: 1,
+                options: WindowOptions {
+                    title: "Details".into(),
+                    ..WindowOptions::default()
+                }
             }
         );
+        assert!(matches!(messages[1], HostMessage::Batch { window: 1, .. }));
+        assert_eq!(messages[2], HostMessage::CloseWindow { id: 1 });
+        assert!(rt.messages().drain().is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn window_events_reach_listeners_synchronously() {
+        let mut rt = runtime_with(
+            r#"
+            globalThis.__electrust.onWindowEvent((ev) => {
+                Deno.core.ops.op_commit_ui_batch(ev.window, [{ op: "setText", id: 1, text: ev.kind }]);
+            });
+        "#,
+        )
+        .await;
+        rt.dispatch_window_event(&WindowEvent {
+            window: 3,
+            kind: WindowEventKind::Closed,
+        })
+        .unwrap();
+        assert_eq!(
+            rt.messages().drain(),
+            vec![HostMessage::Batch {
+                window: 3,
+                batch: vec![UiCommand::SetText {
+                    id: 1,
+                    text: "closed".into()
+                }]
+            }]
+        );
+    }
+
+    #[test]
+    fn bootstrap_is_ascii() {
+        assert!(include_str!("js/bootstrap.js").is_ascii());
     }
 
     async fn futures_poll_until_idle(rt: &mut UiRuntime) {

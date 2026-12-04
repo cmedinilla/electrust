@@ -12,12 +12,12 @@ straight to the GPU inside a **winit** window.
 │        │ JSX <box>/<text>                                                     │
 │  packages/react-renderer (react-reconciler HostConfig)                        │
 │        │ collects UiCommand[] during render + commit                          │
-│        │ resetAfterCommit → Deno.core.ops.op_commit_ui_batch(batch) (1 crossing)│
+│        │ resetAfterCommit → op_commit_ui_batch(window, batch)   (1 crossing)   │
 │ ───────┼──────────────────────── V8 ⇄ Rust boundary ───────────────────────── │
 │  crates/js-runtime   (deno_core, `electrust_ui` extension)                    │
-│        │ BatchQueue (Rc<RefCell<Vec<UiBatch>>>)                                │
+│        │ HostQueue (Rc<RefCell<Vec<HostMessage>>>): batches + open/close      │
 │  crates/app-shell    (winit ApplicationHandler: orchestrator)                 │
-│        │ drain() → apply_batch()                                              │
+│        │ drain() → apply_batch() on that window's SceneTree                   │
 │  crates/ui-engine    SceneTree ⇄ TaffyTree → LayoutRect → vello::Scene        │
 │        │                                                                      │
 │  crates/app-shell/gpu.rs  Vello Renderer → texture → blit → swapchain (WGPU)  │
@@ -31,7 +31,7 @@ straight to the GPU inside a **winit** window.
 
 | Unit | Responsibility | Depends on | Does NOT know about |
 |---|---|---|---|
-| `core-protocol` | JS⇄Rust contract: `UiCommand`, `UiBatch`, `UiEvent`, `Style`, `Color`, `Dimension` | `serde` | V8, Taffy, Vello, winit |
+| `core-protocol` | JS⇄Rust contract: `UiCommand`, `UiBatch`, `UiEvent`, `WindowOptions`, `WindowEvent`, `Style`, `Color`, `Dimension` | `serde` | V8, Taffy, Vello, winit |
 | `ui-engine` | Retained scene tree, Taffy sync, absolute layout, hit-testing, `vello::Scene` encoding (CPU) | `core-protocol`, `taffy`, `vello` | V8, windows, event loops, GPU device |
 | `js-runtime` | deno_core `JsRuntime`, `electrust_ui` extension (ops + JS bootstrap), bundle loading, non-blocking `tick()`, event dispatch | `core-protocol`, `deno_core` | Taffy, Vello, winit |
 | `app-shell` | `electrust` binary: winit window, WGPU surface, Vello renderer, event loop, orchestration | all of the above | — |
@@ -59,10 +59,11 @@ Rules:
 3. `load_bundle_file("packages/app-ui/dist/app.js")` evaluates the self-contained ES
    module. React creates instances, the `HostConfig` queues
    `createNode`/`setText`/`appendChild` commands, and `resetAfterCommit` sends **one
-   array** to `op_commit_ui_batch`.
-4. The op deserializes it (`#[serde] UiBatch`) and pushes it onto the `BatchQueue`.
-5. When the window is created (`resumed`), `app-shell` drains the queue, applies the
-   batches to the `SceneTree` and requests a redraw.
+   array** to `op_commit_ui_batch(window, batch)`.
+4. The op deserializes it (`#[serde] UiBatch`) and pushes a `HostMessage::Batch` onto
+   the `HostQueue`, the same ordered queue that carries window open/close requests.
+5. When the main window is created (`resumed`), `app-shell` drains the queue, applies
+   each batch to its window's `SceneTree` and requests a redraw.
 6. On `RedrawRequested`, three steps run in order:
    1. `compute_layout(viewport)`, only if something changed or the viewport changed.
    2. `paint(scene, scale)`.
@@ -72,11 +73,11 @@ Rules:
 
 ```
 winit MouseInput(Released) ─► SceneTree::hit_test(x, y, Click)
-  ─► UiRuntime::dispatch_event(UiEvent{target, kind:"click", ...})
-  ─► __electrust.dispatchEvent ─► createRoot listener ─► instances.get(target).props.onClick
+  ─► UiRuntime::dispatch_event(UiEvent{window, target, kind:"click", ...})
+  ─► __electrust.dispatchEvent ─► that window's root ─► instances.get(target).props.onClick
   ─► reconciler.discreteUpdates(handler) + flushSyncWork()   (synchronous commit)
-  ─► resetAfterCommit ─► op_commit_ui_batch([...])          (1 V8→Rust crossing)
-  ─► app-shell.sync_tree() ─► apply_batch ─► request_redraw ─► layout + paint
+  ─► resetAfterCommit ─► op_commit_ui_batch(window, [...])  (1 V8→Rust crossing per root)
+  ─► app-shell.sync() ─► apply_batch ─► request_redraw ─► layout + paint
 ```
 
 Because the update runs at *discrete* priority, React commits before control returns to
@@ -93,6 +94,21 @@ Rust. The update therefore lands in the same winit iteration as the click.
 * **Planned evolution** (Phase 5): move V8 to a dedicated thread, with channels for
   `UiBatch` (to the main thread) and `UiEvent` (to JS), plus an `EventLoopProxy` to wake
   winit. A slow JS handler then can no longer block painting or resizing.
+
+### 4. Windows
+
+* Every window has a JS-allocated `WindowId` (`0` is the main window, opened at
+  startup), its own React root (`createRoot({ window })`), its own `SceneTree` with
+  root node `0`, and its own input state. Node ids are unique across windows. The JS
+  runtime, the React instance, the GPU device and the Vello renderer are shared, which
+  is why windows can share state (the demo uses `useSyncExternalStore`).
+* JS sends `op_open_window(id, options)` before the window's first batch. The shell
+  creates the `SceneTree` at once and the winit window in the next `about_to_wait`, so
+  batches always have a tree to land in.
+* `unmount()` of a window root sends `op_close_window`. A user close drops the window
+  and tree and dispatches `{ window, kind: "closed" }`; the renderer then unmounts that
+  root without sending anything back. Closing the main window exits.
+* `--headless` keeps one virtual tree per window, laid out at its requested size.
 
 ## Decisions (condensed ADRs)
 

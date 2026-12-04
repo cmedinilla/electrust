@@ -84,7 +84,7 @@ test("resolved content commits with new ids, stays attached and receives events"
   assert.equal(bridge.model.detachedCount(), 0);
   assert.ok(bridge.model.nodes.has(data), "committed text is in the native tree");
 
-  bridge.dispatch({ target: data, kind: "click", x: 0, y: 0 });
+  bridge.dispatch({ window: 0, target: data, kind: "click", x: 0, y: 0 });
   assert.equal(clicks, 1, "events still reach committed instances");
   // Unmount commits asynchronously; finish it before the next test creates a root.
   root.unmount();

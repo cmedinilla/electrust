@@ -1,21 +1,41 @@
 //! The `electrust_ui` deno_core extension.
 
-use core_protocol::UiBatch;
+use core_protocol::{UiBatch, WindowId, WindowOptions};
 use deno_core::{OpState, op2};
 
-use crate::BatchQueue;
+use crate::{HostMessage, HostQueue};
 
-/// Receives every mutation of one React commit in a single V8 → Rust crossing.
+/// Receives every mutation of one React commit, for one window, in a single V8 → Rust
+/// crossing.
 ///
-/// Called from JS as `Deno.core.ops.op_commit_ui_batch(mutations)`.
+/// Called from JS as `Deno.core.ops.op_commit_ui_batch(window, mutations)`.
 // TODO(perf): replace serde_v8 with a packed `Uint32Array` + string table once the
 // command set stabilises (see ARCHITECTURE.md, "Bridge encoding").
 #[op2]
-fn op_commit_ui_batch(state: &mut OpState, #[serde] batch: UiBatch) {
+fn op_commit_ui_batch(state: &mut OpState, #[smi] window: WindowId, #[serde] batch: UiBatch) {
     if batch.is_empty() {
         return;
     }
-    state.borrow::<BatchQueue>().push(batch);
+    state
+        .borrow::<HostQueue>()
+        .push(HostMessage::Batch { window, batch });
+}
+
+/// Asks the host to open window `id`. Queued in order with batches, so the window's
+/// scene tree exists before its first batch is applied. Bad options throw in JS.
+#[op2]
+fn op_open_window(state: &mut OpState, #[smi] id: WindowId, #[serde] options: WindowOptions) {
+    state
+        .borrow::<HostQueue>()
+        .push(HostMessage::OpenWindow { id, options });
+}
+
+/// Asks the host to close window `id` (JS unmounted its root).
+#[op2(fast)]
+fn op_close_window(state: &mut OpState, #[smi] id: WindowId) {
+    state
+        .borrow::<HostQueue>()
+        .push(HostMessage::CloseWindow { id });
 }
 
 /// Console sink: 0 = debug, 1 = info/log, 2 = warn, 3 = error.
@@ -31,12 +51,12 @@ fn op_electrust_log(#[smi] level: u8, #[string] message: &str) {
 
 deno_core::extension!(
     electrust_ui,
-    ops = [op_commit_ui_batch, op_electrust_log],
+    ops = [op_commit_ui_batch, op_open_window, op_close_window, op_electrust_log],
     esm_entry_point = "ext:electrust_ui/bootstrap.js",
     esm = [dir "src/js", "bootstrap.js"],
-    options = { batches: BatchQueue },
+    options = { queue: HostQueue },
     state = |state, options| {
-        state.put(options.batches);
+        state.put(options.queue);
     },
     docs = "Electrust UI bridge: batched scene mutations from React and native event dispatch."
 );

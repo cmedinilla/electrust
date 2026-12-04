@@ -34,4 +34,4 @@
 - [x] 6.1 Update `ARCHITECTURE.md` (window ids, host queue, per-window shell state, closing), `README.md` (multi-window `createRoot` example) and the `AGENTS.md` invariants that mention a single root or `op_commit_ui_batch(batch)`; verify by reading the changed lines
 - [x] 6.2 Tick "Multiple roots / windows" in `TASKS.md`; verify the line reads `- [x]`
 - [x] 6.3 Run `pnpm check && pnpm smoke`; verify both pass
-- [ ] 6.4 Archive the change with `/openspec-archive-change` in the same PR; verify `openspec/changes/` holds only `archive/`
+- [x] 6.4 Archive the change with `/openspec-archive-change` in the same PR; verify `openspec/changes/` holds only `archive/`

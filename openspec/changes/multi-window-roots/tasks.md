@@ -21,7 +21,7 @@
 
 - [x] 4.1 Split `Gpu` into a shared context (vello `RenderContext` + `Renderer`) and per-window surfaces; verify the main window still renders with `--render-png` output unchanged
 - [x] 4.2 Move per-window state into `WindowState` keyed by protocol `WindowId`, apply `HostMessage`s in order (trees on open, native windows created in `about_to_wait`/`resumed`, unknown ids logged), and redraw only changed windows; verify with `cargo test -p app-shell` and `pnpm smoke`
-- [ ] 4.3 Route pointer and hover per window (positions, hit-test tree, hover state, `window` on events) and handle closes (main exits; secondary drops window and tree and sends `closed`; JS close sends nothing back); verify by hand on macOS: open the details window, click in both, close it by hand and from JS, and note it in the PR
+- [x] 4.3 Route pointer and hover per window (positions, hit-test tree, hover state, `window` on events) and handle closes (main exits; secondary drops window and tree and sends `closed`; JS close sends nothing back); verify by hand on macOS: open the details window, click in both, close it by hand and from JS, and note it in the PR
 - [x] 4.4 Make `--headless` keep a tree per window at its requested size and run the leak check over every tree; verify with `pnpm smoke`
 
 ## 5. Demo and smoke

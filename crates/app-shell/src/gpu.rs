@@ -19,6 +19,16 @@ pub struct Gpu {
     renderers: HashMap<usize, Renderer>,
 }
 
+/// Outcome of [`Gpu::render`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Frame {
+    Presented,
+    /// The window is not visible: draw again when it is.
+    Occluded,
+    /// Nothing reached the screen, for the given reason: draw again right away.
+    Retry(&'static str),
+}
+
 /// One window's swapchain plus Vello's intermediate target.
 pub struct WindowSurface {
     surface: RenderSurface<'static>,
@@ -68,12 +78,16 @@ impl Gpu {
     }
 
     /// Rasterizes `scene` into the intermediate target and blits it to the swapchain.
+    ///
+    /// Returns [`Frame::Occluded`] or [`Frame::Retry`] when no frame could be acquired
+    /// (a window that is not on screen yet, or a surface that had to be reconfigured):
+    /// the caller must draw again later instead of treating the scene as painted.
     pub fn render(
         &mut self,
         target: &WindowSurface,
         scene: &Scene,
         base_color: Color,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Frame> {
         let surface = &target.surface;
         let handle = &self.context.devices[surface.dev_id];
         let (width, height) = (surface.config.width, surface.config.height);
@@ -101,10 +115,11 @@ impl Gpu {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
                 frame
             }
-            CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => return Ok(()),
+            CurrentSurfaceTexture::Timeout => return Ok(Frame::Retry("timeout")),
+            CurrentSurfaceTexture::Occluded => return Ok(Frame::Occluded),
             CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Lost => {
                 self.context.configure_surface(surface);
-                return Ok(());
+                return Ok(Frame::Retry("surface reconfigured"));
             }
             CurrentSurfaceTexture::Validation => {
                 return Err(anyhow!("surface validation error while acquiring a frame"));
@@ -124,6 +139,6 @@ impl Gpu {
             .copy(&handle.device, &mut encoder, &surface.target_view, &view);
         handle.queue.submit([encoder.finish()]);
         handle.queue.present(frame);
-        Ok(())
+        Ok(Frame::Presented)
     }
 }

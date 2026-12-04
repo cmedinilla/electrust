@@ -24,7 +24,7 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::{Window, WindowId as NativeId};
 
-use crate::gpu::{Gpu, WindowSurface};
+use crate::gpu::{Frame, Gpu, WindowSurface};
 
 /// How often to come back and pump JS while it has pending timers/promises.
 const JS_BUSY_POLL: Duration = Duration::from_millis(4);
@@ -207,10 +207,19 @@ impl App {
         }
         state.scene.reset();
         state.tree.paint(&mut state.scene, scale);
-        if let Some(native) = &state.native {
-            gpu.render(&native.surface, &state.scene, BACKGROUND)?;
+        let Some(native) = &state.native else {
+            return Ok(());
+        };
+        match gpu.render(&native.surface, &state.scene, BACKGROUND)? {
+            Frame::Presented => state.painted_generation = Some(state.tree.generation()),
+            // A new window's first frame can fail like this; it must not count as painted.
+            // An occluded window is redrawn on `WindowEvent::Occluded(false)`.
+            Frame::Occluded => tracing::debug!("window {id}: frame skipped (occluded)"),
+            Frame::Retry(reason) => {
+                tracing::debug!("window {id}: frame skipped ({reason}), retrying");
+                native.window.request_redraw();
+            }
         }
-        state.painted_generation = Some(state.tree.generation());
         Ok(())
     }
 
@@ -348,7 +357,7 @@ impl ApplicationHandler for App {
                     native.window.request_redraw();
                 }
             }
-            WindowEvent::ScaleFactorChanged { .. } => {
+            WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => {
                 if let Some(native) = &state.native {
                     native.window.request_redraw();
                 }

@@ -56,8 +56,12 @@ jobs:
         with:
           components: clippy
 
-      # Also keeps the prebuilt rusty_v8 static lib in target/, avoiding a re-download.
+      # Also caches V8: rustc bundles the prebuilt rusty_v8 static lib into the v8 rlib,
+      # so warm runs neither re-run its build script nor re-download it.
+      # Only main saves: PR caches are unreadable elsewhere and would evict main's.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7

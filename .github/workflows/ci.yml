@@ -34,6 +34,8 @@ jobs:
 
       - run: cargo fmt --all --check
       - run: pnpm typecheck
+      # React renderer tests (node --test with a fake bridge; no V8 build needed).
+      - run: pnpm test
       - run: pnpm spec:validate
 
   # A change is proposed, implemented and archived in the same PR, so nothing may be left

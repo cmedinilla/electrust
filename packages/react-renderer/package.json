@@ -13,7 +13,8 @@
   },
   "sideEffects": false,
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json",
+    "test": "node --test 'test/**/*.test.ts'"
   },
   "peerDependencies": {
     "react": "^19.3.0"
@@ -22,6 +23,7 @@
     "react-reconciler": "^0.34.0"
   },
   "devDependencies": {
+    "@types/node": "^22.20.7",
     "@types/react": "^19.3.3",
     "@types/react-reconciler": "^0.34.1",
     "react": "^19.3.1",

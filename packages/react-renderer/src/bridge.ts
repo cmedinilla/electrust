@@ -22,13 +22,16 @@ declare global {
   function clearTimeout(handle: unknown): void;
   function queueMicrotask(cb: () => void): void;
   var performance: { now(): number };
-  var console: {
+  // An interface (not an inline type) so it merges with Node's `Console` when the
+  // renderer tests type-check `src/` with Node types.
+  interface Console {
     log(...args: unknown[]): void;
     info(...args: unknown[]): void;
     warn(...args: unknown[]): void;
     error(...args: unknown[]): void;
     debug(...args: unknown[]): void;
-  };
+  }
+  var console: Console;
 }
 
 export interface NativeBridge {

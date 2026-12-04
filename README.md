@@ -49,8 +49,9 @@ pnpm start          # builds the bundle and opens the window
 | `pnpm start` | Build + `cargo run -p app-shell` |
 | `pnpm start:debug` | Same, printing the scene tree on every change |
 | `pnpm smoke` | End-to-end test **with no window and no GPU** (`electrust --headless`) |
+| `pnpm test` | React renderer tests (`node --test` with a fake bridge; no V8 build) |
 | `pnpm dev` | `vite build --watch` (native hot reload arrives in Phase 5) |
-| `pnpm check` | `fmt` + `clippy -D warnings` + `cargo test` + `tsc` + spec validation |
+| `pnpm check` | `fmt` + `clippy -D warnings` + `cargo test` + `tsc` + `pnpm test` + spec validation |
 | `pnpm spec` | Lists the OpenSpec capability specs |
 
 To run a different bundle: `cargo run -p app-shell -- path/to/app.js` or

@@ -1,0 +1,10 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    // Node types are for tests only; `src/` keeps the base config without them.
+    "types": ["node"],
+    // `node --test` strips types natively and rejects syntax that needs transforming.
+    "erasableSyntaxOnly": true
+  },
+  "include": [".", "../src"]
+}

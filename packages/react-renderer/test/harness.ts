@@ -49,6 +49,11 @@ export class SceneModel {
     }
   }
 
+  /** Children of `id` in order (empty for unknown nodes). */
+  childrenOf(id: NodeId): NodeId[] {
+    return [...(this.nodes.get(id)?.children ?? [])];
+  }
+
   /** Nodes that exist but cannot be reached from the root. */
   detachedCount(): number {
     let reachable = 0;
@@ -172,6 +177,20 @@ export class FakeBridge implements NativeBridge {
 /** Ids of the nodes created by the commands sent so far. */
 export function createdIds(bridge: FakeBridge): NodeId[] {
   return bridge.commands().flatMap((c) => (c.op === "createNode" ? [c.id] : []));
+}
+
+/** The id of the node created with `testID` (the first one, if several were). */
+export function idOf(bridge: FakeBridge, testID: string): NodeId {
+  const cmd = bridge
+    .commands()
+    .find((c) => c.op === "createNode" && c.props?.testId === testID);
+  if (cmd?.op !== "createNode") throw new Error(`no node created with testID="${testID}"`);
+  return cmd.id;
+}
+
+/** Commands of the commits after the first `commitCount` ones (see `bridge.commits.length`). */
+export function commandsSince(bridge: FakeBridge, commitCount: number): UiCommand[] {
+  return bridge.commits.slice(commitCount).flatMap((c) => c.batch);
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

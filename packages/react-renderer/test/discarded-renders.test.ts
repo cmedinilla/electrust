@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "vitest";
 import { Suspense, createElement as h, use, useState } from "react";
 
 import { createRoot } from "../src/index.ts";
@@ -45,13 +44,13 @@ test("a sibling of a component that suspends on mount never reaches the native s
   root.render(suspendingApp(promise));
   await settle(bridge);
 
-  assert.equal(idsWithTestId(bridge, "fallback").length, 1, "fallback committed");
-  assert.deepEqual(idsWithTestId(bridge, "sibling"), [], "discarded sibling was sent");
-  assert.deepEqual(bridge.model.errors, []);
-  assert.equal(bridge.model.detachedCount(), 0);
+  expect(idsWithTestId(bridge, "fallback").length, "fallback committed").toBe(1);
+  expect(idsWithTestId(bridge, "sibling"), "discarded sibling was sent").toEqual([]);
+  expect(bridge.model.errors).toEqual([]);
+  expect(bridge.model.detachedCount()).toBe(0);
   // React 19 also pre-renders the suspended content in a later pass whose commit has
   // nothing to send once that discarded work is dropped: only the fallback batch crosses.
-  assert.equal(bridge.batches.length, 1);
+  expect(bridge.batches.length).toBe(1);
   // Unmount commits asynchronously; finish it before the next test creates a root.
   root.unmount();
   await settle(bridge);
@@ -79,13 +78,13 @@ test("resolved content commits with new ids, stays attached and receives events"
 
   const [sibling] = idsWithTestId(bridge, "sibling");
   const [data] = idsWithTestId(bridge, "data");
-  assert.ok(sibling !== undefined && data !== undefined, "primary content committed");
-  assert.deepEqual(bridge.model.errors, []);
-  assert.equal(bridge.model.detachedCount(), 0);
-  assert.ok(bridge.model.nodes.has(data), "committed text is in the native tree");
+  if (sibling === undefined || data === undefined) throw new Error("primary content not committed");
+  expect(bridge.model.errors).toEqual([]);
+  expect(bridge.model.detachedCount()).toBe(0);
+  expect(bridge.model.nodes.has(data), "committed text is in the native tree").toBeTruthy();
 
   bridge.dispatch({ window: 0, target: data, kind: "click", x: 0, y: 0 });
-  assert.equal(clicks, 1, "events still reach committed instances");
+  expect(clicks, "events still reach committed instances").toBe(1);
   // Unmount commits asynchronously; finish it before the next test creates a root.
   root.unmount();
   await settle(bridge);
@@ -111,14 +110,14 @@ test("moves and removals keep every committed instance attached", async () => {
   setItems(["c", "a", "d"]); // and append a new one
   await settle(bridge);
 
-  assert.deepEqual(bridge.model.errors, []);
-  assert.equal(bridge.model.detachedCount(), 0);
+  expect(bridge.model.errors).toEqual([]);
+  expect(bridge.model.detachedCount()).toBe(0);
   for (const testID of ["a", "c", "d"]) {
     const [id] = idsWithTestId(bridge, testID);
-    assert.ok(id !== undefined && bridge.model.nodes.has(id), `${testID} is in the tree`);
+    expect(id !== undefined && bridge.model.nodes.has(id), `${testID} is in the tree`).toBeTruthy();
   }
   const [b] = idsWithTestId(bridge, "b");
-  assert.ok(b !== undefined && !bridge.model.nodes.has(b), "b was destroyed");
+  expect(b !== undefined && !bridge.model.nodes.has(b), "b was destroyed").toBeTruthy();
   // Unmount commits asynchronously; finish it before the next test creates a root.
   root.unmount();
   await settle(bridge);

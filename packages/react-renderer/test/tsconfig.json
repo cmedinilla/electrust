@@ -3,8 +3,8 @@
   "compilerOptions": {
     // Node types are for tests only; `src/` keeps the base config without them.
     "types": ["node"],
-    // `node --test` strips types natively and rejects syntax that needs transforming.
-    "erasableSyntaxOnly": true
+    // Tests use the same JSX namespace as apps: only <box> and <text>.
+    "jsxImportSource": "@electrust/react-renderer"
   },
-  "include": [".", "../src"]
+  "include": [".", "../src", "../vitest.config.ts"]
 }

@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "vitest";
 import { createElement as h, useEffect, useSyncExternalStore } from "react";
 
 import { createRoot } from "../src/index.ts";
@@ -56,12 +55,12 @@ test("a window root opens its window before its first batch", async () => {
   await settle(bridge);
 
   const [request] = bridge.windowRequests;
-  assert.ok(request?.op === "open");
-  assert.deepEqual(request.options, { title: "Details", width: 320 });
-  assert.ok(request.id > 0, "window ids start after the main window");
-  assert.deepEqual(bridge.unknownWindowCommits, [], "no batch reached a window before it opened");
-  assert.equal(bridge.batchesFor(request.id).length, 1);
-  assert.equal(bridge.batchesFor(0).length, 0, "nothing was sent to the main window");
+  if (request?.op !== "open") throw new Error("no open request");
+  expect(request.options).toEqual({ title: "Details", width: 320 });
+  expect(request.id, "window ids start after the main window").toBeGreaterThan(0);
+  expect(bridge.unknownWindowCommits, "no batch reached a window before it opened").toEqual([]);
+  expect(bridge.batchesFor(request.id).length).toBe(1);
+  expect(bridge.batchesFor(0).length, "nothing was sent to the main window").toBe(0);
   root.unmount();
   await settle(bridge);
 });
@@ -69,7 +68,7 @@ test("a window root opens its window before its first batch", async () => {
 test("a second main-window root throws until the first unmounts", async () => {
   const bridge = new FakeBridge();
   const first = createRoot({ bridge });
-  assert.throws(() => createRoot({ bridge }), /main window already has a root/);
+  expect(() => createRoot({ bridge })).toThrow(/main window already has a root/);
   first.unmount();
   await settle(bridge);
   const second = createRoot({ bridge });
@@ -88,21 +87,21 @@ test("two roots updating in one tick send one batch each, naming only their own 
   const detailsWindow = bridge.windowRequests[0]!.id;
   const mainIds = createdIn(bridge, 0);
   const detailsIds = createdIn(bridge, detailsWindow);
-  assert.ok(mainIds.size > 0 && detailsIds.size > 0);
-  assert.ok([...mainIds].every((id) => !detailsIds.has(id)), "node ids are unique across windows");
+  expect(mainIds.size > 0 && detailsIds.size > 0).toBeTruthy();
+  expect([...mainIds].every((id) => !detailsIds.has(id)), "node ids are unique across windows").toBeTruthy();
 
   const before = bridge.commits.length;
   store.set(5);
   await settle(bridge);
   const update = bridge.commits.slice(before);
-  assert.deepEqual(update.map((c) => c.window).sort(), [0, detailsWindow].sort());
+  expect(update.map((c) => c.window).sort()).toEqual([0, detailsWindow].sort());
   for (const { window, batch } of update) {
     const own = window === 0 ? mainIds : detailsIds;
-    assert.ok(ids(batch).every((id) => id === 0 || own.has(id)), `window ${window} got foreign ids`);
+    expect(ids(batch).every((id) => id === 0 || own.has(id)), `window ${window} got foreign ids`).toBeTruthy();
   }
   for (const model of bridge.models.values()) {
-    assert.deepEqual(model.errors, []);
-    assert.equal(model.detachedCount(), 0);
+    expect(model.errors).toEqual([]);
+    expect(model.detachedCount()).toBe(0);
   }
   main.unmount();
   details.unmount();
@@ -123,10 +122,10 @@ test("events are routed only within their window", async () => {
 
   // The main window's node id, but the event says it happened in the details window.
   bridge.dispatch({ window: detailsWindow, target: mainBox!, kind: "click", x: 0, y: 0 });
-  assert.deepEqual(clicks, []);
+  expect(clicks).toEqual([]);
   bridge.dispatch({ window: detailsWindow, target: detailsBox!, kind: "click", x: 0, y: 0 });
   bridge.dispatch({ window: 0, target: mainBox!, kind: "click", x: 0, y: 0 });
-  assert.deepEqual(clicks, ["details", "main"]);
+  expect(clicks).toEqual(["details", "main"]);
   main.unmount();
   details.unmount();
   await settle(bridge);
@@ -148,9 +147,9 @@ test("unmounting a window root closes its window instead of removing the tree", 
 
   root.unmount();
   await settle(bridge);
-  assert.deepEqual(bridge.windowRequests.at(-1), { op: "close", id: window });
-  assert.equal(bridge.batchesFor(window).length, sent, "no removeChild for a closed window");
-  assert.deepEqual(log, ["cleanup"]);
+  expect(bridge.windowRequests.at(-1)).toEqual({ op: "close", id: window });
+  expect(bridge.batchesFor(window).length, "no removeChild for a closed window").toBe(sent);
+  expect(log).toEqual(["cleanup"]);
 });
 
 test("a native close unmounts the root silently and stops routing", async () => {
@@ -165,11 +164,11 @@ test("a native close unmounts the root silently and stops routing", async () => 
 
   bridge.closeNatively(window);
   await settle(bridge);
-  assert.deepEqual(log, ["cleanup"], "effects cleaned up");
-  assert.equal(bridge.commits.length, commits, "no batch after the window closed");
-  assert.equal(bridge.windowRequests.length, 1, "no close request echoed back");
+  expect(log, "effects cleaned up").toEqual(["cleanup"]);
+  expect(bridge.commits.length, "no batch after the window closed").toBe(commits);
+  expect(bridge.windowRequests.length, "no close request echoed back").toBe(1);
   bridge.dispatch({ window, target: box!, kind: "click", x: 0, y: 0 });
-  assert.deepEqual(log, ["cleanup"], "events no longer routed");
+  expect(log, "events no longer routed").toEqual(["cleanup"]);
   root.unmount(); // a no-op now
-  assert.equal(bridge.windowRequests.length, 1);
+  expect(bridge.windowRequests.length).toBe(1);
 });

@@ -34,7 +34,7 @@ jobs:
 
       - run: cargo fmt --all --check
       - run: pnpm typecheck
-      # React renderer tests (node --test with a fake bridge; no V8 build needed).
+      # React renderer tests (vitest with a fake bridge; no V8 build needed).
       - run: pnpm test
       - run: pnpm spec:validate
 

@@ -51,6 +51,7 @@ React sends a batch of nodes to `ui-engine`.
 - [ ] Per-corner radii, shadows (`boxShadow` with Vello blur), gradients
 - [ ] Damage tracking: re-encode only dirty subtrees (a `Scene` per node + `append`)
 - [ ] Benchmarks (`criterion`): `apply_batch` + layout of 10k nodes
+- [ ] Cut GPU memory: Vello/wgpu buffers are ~173 MB of the demo's ~218 MB footprint on macOS (`python3 bench/measure.py`)
 - [ ] Handle `device lost` and surface re-creation
 
 **Exit criterion:** a 1,000-node screen resizes at 60 fps without artifacts.
@@ -113,6 +114,6 @@ React sends a batch of nodes to `ui-engine`.
 - [ ] Permission/capability model for ops exposed to JS
 - [ ] `create-electrust-app` CLI + templates
 - [ ] Signing and notarization (macOS), MSI/MSIX (Windows), AppImage/deb (Linux)
-- [ ] Measure final binary size and memory use against Electron/Tauri
+- [ ] Measure final binary size and memory use against Electron/Tauri (Electron baseline: `bench/`)
 
 **Exit criterion:** `pnpm dev` reflects TSX changes in the window in under 1 s, and `pnpm release` produces a signed single-file binary.

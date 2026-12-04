@@ -1,0 +1,6 @@
+# Its own pnpm root on purpose: Electron (and its ~100 MB download) stays out of the
+# main workspace, so `pnpm install` at the repo root and in CI never fetches it.
+packages: []
+allowBuilds:
+  # Electron's postinstall downloads the Electron binary.
+  electron: true

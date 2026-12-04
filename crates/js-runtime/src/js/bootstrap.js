@@ -47,21 +47,28 @@ globalThis.performance ??= { now: () => Date.now() - origin };
 
 // ---- native -> JS event bridge ----------------------------------------------
 const listeners = new Set();
+const windowListeners = new Set();
+function subscribe(set, listener) {
+  set.add(listener);
+  return () => set.delete(listener);
+}
+function notify(set, event) {
+  for (const listener of set) {
+    try {
+      listener(event);
+    } catch (err) {
+      console.error("[electrust] event listener threw:", err);
+    }
+  }
+}
 globalThis.__electrust = Object.freeze({
   version: "0.1.0",
   /** Subscribe to native UI events. Returns an unsubscribe function. */
-  onEvent(listener) {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  },
+  onEvent: (listener) => subscribe(listeners, listener),
+  /** Subscribe to window events ({ window, kind: "closed" }). Returns an unsubscribe function. */
+  onWindowEvent: (listener) => subscribe(windowListeners, listener),
   /** Called by Rust (`UiRuntime::dispatch_event`). */
-  dispatchEvent(event) {
-    for (const listener of listeners) {
-      try {
-        listener(event);
-      } catch (err) {
-        console.error("[electrust] event listener threw:", err);
-      }
-    }
-  },
+  dispatchEvent: (event) => notify(listeners, event),
+  /** Called by Rust (`UiRuntime::dispatch_window_event`). */
+  dispatchWindowEvent: (event) => notify(windowListeners, event),
 });

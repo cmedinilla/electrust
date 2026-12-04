@@ -4,8 +4,15 @@
  * and whether the native side would be left with detached nodes.
  */
 import type { NativeBridge } from "../src/bridge.ts";
-import type { NodeId, UiCommand, UiEvent } from "../src/protocol.ts";
-import { ROOT_NODE_ID } from "../src/protocol.ts";
+import type {
+  NodeId,
+  UiCommand,
+  UiEvent,
+  WindowEvent,
+  WindowId,
+  WindowOptions,
+} from "../src/protocol.ts";
+import { MAIN_WINDOW_ID, ROOT_NODE_ID } from "../src/protocol.ts";
 
 interface ModelNode {
   parent: NodeId | null;
@@ -83,26 +90,77 @@ export class SceneModel {
   }
 }
 
-/** A `NativeBridge` that records batches and applies them to a `SceneModel`. */
-export class FakeBridge implements NativeBridge {
-  readonly batches: UiCommand[][] = [];
-  readonly model = new SceneModel();
-  private listener: ((event: UiEvent) => void) | null = null;
+export type WindowRequest =
+  | { op: "open"; id: WindowId; options: WindowOptions }
+  | { op: "close"; id: WindowId };
 
-  commit(batch: UiCommand[]): void {
-    this.batches.push(batch);
-    for (const cmd of batch) this.model.apply(cmd);
+/**
+ * A `NativeBridge` that records commits and window requests, and applies batches to one
+ * `SceneModel` per window (the main window, `0`, always exists).
+ */
+export class FakeBridge implements NativeBridge {
+  /** Every commit, with its window, in order. */
+  readonly commits: Array<{ window: WindowId; batch: UiCommand[] }> = [];
+  readonly windowRequests: WindowRequest[] = [];
+  readonly models = new Map<WindowId, SceneModel>([[MAIN_WINDOW_ID, new SceneModel()]]);
+  /** Commits for windows that do not exist (never opened or already closed). */
+  readonly unknownWindowCommits: WindowId[] = [];
+  private listeners = new Set<(event: UiEvent) => void>();
+  private windowListeners = new Set<(event: WindowEvent) => void>();
+
+  commit(window: WindowId, batch: UiCommand[]): void {
+    this.commits.push({ window, batch });
+    const model = this.models.get(window);
+    if (!model) {
+      this.unknownWindowCommits.push(window);
+      return;
+    }
+    for (const cmd of batch) model.apply(cmd);
+  }
+
+  openWindow(id: WindowId, options: WindowOptions): void {
+    this.windowRequests.push({ op: "open", id, options });
+    this.models.set(id, new SceneModel());
+  }
+
+  closeWindow(id: WindowId): void {
+    this.windowRequests.push({ op: "close", id });
+    this.models.delete(id);
   }
 
   onEvent(listener: (event: UiEvent) => void): () => void {
-    this.listener = listener;
-    return () => {
-      this.listener = null;
-    };
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  onWindowEvent(listener: (event: WindowEvent) => void): () => void {
+    this.windowListeners.add(listener);
+    return () => this.windowListeners.delete(listener);
   }
 
   dispatch(event: UiEvent): void {
-    this.listener?.(event);
+    for (const listener of [...this.listeners]) listener(event);
+  }
+
+  /** Simulates the user closing `window` natively. */
+  closeNatively(window: WindowId): void {
+    this.models.delete(window);
+    for (const listener of [...this.windowListeners]) listener({ window, kind: "closed" });
+  }
+
+  /** The main window's model. */
+  get model(): SceneModel {
+    return this.models.get(MAIN_WINDOW_ID)!;
+  }
+
+  /** Batches sent to `window` (default: every window), in order. */
+  batchesFor(window?: WindowId): UiCommand[][] {
+    return this.commits.filter((c) => window === undefined || c.window === window).map((c) => c.batch);
+  }
+
+  /** Every batch sent so far, any window. */
+  get batches(): UiCommand[][] {
+    return this.batchesFor();
   }
 
   /** Every command sent so far, in order. */
@@ -119,18 +177,18 @@ export function createdIds(bridge: FakeBridge): NodeId[] {
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * Lets React's scheduler run until no new batch arrives for `quietMs`. React commits a
+ * Lets React's scheduler run until no new commit arrives for `quietMs`. React commits a
  * Suspense fallback after a short delay and pre-renders suspended content later still,
  * so waiting for quiet time is more robust than counting ticks.
  */
 export async function settle(bridge: FakeBridge, quietMs = 500, pollMs = 25): Promise<void> {
   let quietFor = 0;
-  let seen = bridge.batches.length;
+  let seen = bridge.commits.length;
   while (quietFor < quietMs) {
     await sleep(pollMs);
-    if (bridge.batches.length === seen) quietFor += pollMs;
+    if (bridge.commits.length === seen) quietFor += pollMs;
     else {
-      seen = bridge.batches.length;
+      seen = bridge.commits.length;
       quietFor = 0;
     }
   }

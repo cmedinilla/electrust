@@ -80,7 +80,8 @@ Behavior is specified with [OpenSpec](https://github.com/Fission-AI/OpenSpec) in
    turn command errors into `panic!`.
 9. **There is no DOM.** `tsconfig.base.json` uses `lib: ["ES2023"]` without DOM types.
    JSX uses `jsxImportSource: "@electrust/react-renderer"`, where only `<box>` and `<text>` exist.
-10. **Node id `0` is reserved** for the root container (`ROOT_NODE_ID`).
+10. **Node id `0` is reserved** for each window's root container (`ROOT_NODE_ID`), and
+    window id `0` for the main window (`MAIN_WINDOW_ID`). Node ids are unique across windows.
 11. **The bundle is one self-contained ES module.** There is no native module loader.
     `process.env.NODE_ENV` is replaced via `define` in `vite.config.ts`.
 

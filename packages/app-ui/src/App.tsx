@@ -1,6 +1,6 @@
-import { useState } from "react";
-
 import { Button } from "./Button.tsx";
+import { openDetails } from "./Details.tsx";
+import { setCount, useCount } from "./store.ts";
 import { theme } from "./theme.ts";
 
 const MAX = 20;
@@ -9,12 +9,13 @@ const MAX = 20;
  * Demo of the full loop:
  * native click -> hit-test (Taffy rects) -> V8 handler -> setState -> reconcile ->
  * one batched op -> scene tree -> layout -> Vello frame.
+ * "Details" opens a second window (its own React root) that shows the same count.
  *
  * Until glyph rendering lands (Phase 3) text shows as placeholder bars, so the count
  * is also rendered as a progress bar and a row of dots.
  */
 export function App() {
-  const [count, setCount] = useState(0);
+  const count = useCount();
   const progress = Math.min(count, MAX) / MAX;
 
   return (
@@ -30,7 +31,7 @@ export function App() {
       <box
         testID="card"
         style={{
-          width: 420,
+          width: 460,
           padding: 24,
           gap: 18,
           borderRadius: 16,
@@ -67,12 +68,13 @@ export function App() {
         </box>
 
         <box style={{ flexDirection: "row", gap: 12, justifyContent: "flex-end" }}>
+          <Button label="Details" onPress={openDetails} />
           <Button
             label="Reset"
             color={theme.danger}
             hoverColor={theme.dangerHover}
             pressedColor={theme.dangerHover}
-            onPress={() => setCount(0)}
+            onPress={() => setCount(() => 0)}
           />
           <Button label="Increment" onPress={() => setCount((c) => c + 1)} />
         </box>

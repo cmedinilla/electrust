@@ -3,10 +3,30 @@
  * the Rust unit tests in `core-protocol` pin the exact wire format.
  */
 
+/** Node ids are unique across windows. */
 export type NodeId = number;
 
-/** Id of the implicit native root container (the window content area). */
+/** Id of each window's implicit native root container (its content area). */
 export const ROOT_NODE_ID: NodeId = 0;
+
+/** Window ids are allocated by JS; `0` is the main window, opened natively at startup. */
+export type WindowId = number;
+
+export const MAIN_WINDOW_ID: WindowId = 0;
+
+/** Options of a window opened from JS. Defaults: "Electrust", 800x600 logical px. */
+export interface WindowOptions {
+  title?: string;
+  /** Positive logical pixels. */
+  width?: number;
+  height?: number;
+}
+
+/** Native -> JS window-level event. `closed`: the native side closed the window. */
+export interface WindowEvent {
+  window: WindowId;
+  kind: "closed";
+}
 
 export type NodeKind = "box" | "text" | "rawText";
 
@@ -86,6 +106,8 @@ export type PointerButton = "primary" | "secondary" | "auxiliary";
 
 /** Native -> JS event, already hit-tested by the UI engine. */
 export interface UiEvent {
+  /** The window the input happened in. */
+  window: WindowId;
   target: NodeId;
   kind: EventKind;
   x: number;

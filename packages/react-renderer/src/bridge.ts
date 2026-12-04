@@ -2,20 +2,23 @@
  * The only module that touches the native runtime globals. Everything else in the
  * renderer is plain TypeScript and can be unit-tested with a fake bridge.
  */
-import type { UiCommand, UiEvent } from "./protocol.ts";
+import type { UiCommand, UiEvent, WindowEvent, WindowId, WindowOptions } from "./protocol.ts";
 
 declare global {
   // Provided by deno_core + the `electrust_ui` extension (crates/js-runtime).
   var Deno: {
     core: {
       ops: {
-        op_commit_ui_batch(batch: UiCommand[]): void;
+        op_commit_ui_batch(window: WindowId, batch: UiCommand[]): void;
+        op_open_window(id: WindowId, options: WindowOptions): void;
+        op_close_window(id: WindowId): void;
       };
     };
   };
   var __electrust: {
     readonly version: string;
     onEvent(listener: (event: UiEvent) => void): () => void;
+    onWindowEvent(listener: (event: WindowEvent) => void): () => void;
   };
   // Minimal timer/console surface installed by the runtime bootstrap.
   function setTimeout(cb: (...args: unknown[]) => void, ms?: number, ...args: unknown[]): unknown;
@@ -35,16 +38,30 @@ declare global {
 }
 
 export interface NativeBridge {
-  commit(batch: UiCommand[]): void;
+  /** Sends one commit's commands to `window`: a single V8 -> Rust crossing. */
+  commit(window: WindowId, batch: UiCommand[]): void;
+  /** Asks the native side to open window `id` (queued before its first batch). */
+  openWindow(id: WindowId, options: WindowOptions): void;
+  closeWindow(id: WindowId): void;
   onEvent(listener: (event: UiEvent) => void): () => void;
+  onWindowEvent(listener: (event: WindowEvent) => void): () => void;
 }
 
 /** Bridge to the embedded Rust runtime. */
 export const nativeBridge: NativeBridge = {
-  commit(batch) {
-    Deno.core.ops.op_commit_ui_batch(batch);
+  commit(window, batch) {
+    Deno.core.ops.op_commit_ui_batch(window, batch);
+  },
+  openWindow(id, options) {
+    Deno.core.ops.op_open_window(id, options);
+  },
+  closeWindow(id) {
+    Deno.core.ops.op_close_window(id);
   },
   onEvent(listener) {
     return globalThis.__electrust.onEvent(listener);
+  },
+  onWindowEvent(listener) {
+    return globalThis.__electrust.onWindowEvent(listener);
   },
 };

@@ -1,11 +1,20 @@
 //! The winit application: glues input, the JS runtime, the UI engine and the GPU.
+//!
+//! Every window (the main one, opened at startup, plus those JS opens) has its own
+//! scene tree, input state and surface; the GPU device, the Vello renderer and the JS
+//! runtime are shared.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use core_protocol::{EventKind, NodeId, PointerButton, UiEvent};
-use js_runtime::{JsLoopState, UiRuntime};
+use core_protocol::{
+    EventKind, MAIN_WINDOW_ID, NodeId, PointerButton, UiEvent, WindowEvent as UiWindowEvent,
+    WindowEventKind, WindowId, WindowOptions,
+};
+use js_runtime::{HostMessage, JsLoopState, UiRuntime};
 use ui_engine::{SceneTree, Viewport};
 use vello::Scene;
 use vello::peniko::Color;
@@ -13,25 +22,73 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
-use winit::window::{Window, WindowId};
+use winit::window::{Window, WindowId as NativeId};
 
-use crate::gpu::Gpu;
+use crate::gpu::{Frame, Gpu, WindowSurface};
 
 /// How often to come back and pump JS while it has pending timers/promises.
 const JS_BUSY_POLL: Duration = Duration::from_millis(4);
 pub(crate) const BACKGROUND: Color = Color::from_rgb8(0xf4, 0xf5, 0xf7);
+const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(240.0, 160.0);
 
-pub struct App {
-    tokio: tokio::runtime::Runtime,
-    runtime: UiRuntime,
+/// A native window and its surface. Created after the tree, once winit allows it.
+struct NativeWindow {
+    window: Arc<Window>,
+    surface: WindowSurface,
+}
+
+struct WindowState {
+    options: WindowOptions,
     tree: SceneTree,
     scene: Scene,
-    window: Option<Arc<Window>>,
-    gpu: Option<Gpu>,
+    native: Option<NativeWindow>,
     /// Pointer position in logical px.
     cursor: Option<(f32, f32)>,
     hovered: Option<NodeId>,
     painted_generation: Option<u64>,
+}
+
+impl WindowState {
+    fn new(options: WindowOptions) -> Self {
+        Self {
+            options,
+            tree: SceneTree::new(),
+            scene: Scene::new(),
+            native: None,
+            cursor: None,
+            hovered: None,
+            painted_generation: None,
+        }
+    }
+
+    fn viewport(&self) -> Option<(Viewport, f64)> {
+        let window = &self.native.as_ref()?.window;
+        let scale = window.scale_factor();
+        let logical = window.inner_size().to_logical::<f32>(scale);
+        Some((
+            Viewport {
+                width: logical.width,
+                height: logical.height,
+            },
+            scale,
+        ))
+    }
+
+    fn request_redraw_if_changed(&self) {
+        if let Some(native) = &self.native
+            && self.painted_generation != Some(self.tree.generation())
+        {
+            native.window.request_redraw();
+        }
+    }
+}
+
+pub struct App {
+    tokio: tokio::runtime::Runtime,
+    runtime: UiRuntime,
+    gpu: Option<Gpu>,
+    windows: HashMap<WindowId, WindowState>,
+    by_native: HashMap<NativeId, WindowId>,
     dump_tree: bool,
     fatal: Option<anyhow::Error>,
 }
@@ -41,13 +98,9 @@ impl App {
         Self {
             tokio,
             runtime,
-            tree: SceneTree::new(),
-            scene: Scene::new(),
-            window: None,
             gpu: None,
-            cursor: None,
-            hovered: None,
-            painted_generation: None,
+            windows: HashMap::from([(MAIN_WINDOW_ID, WindowState::new(WindowOptions::default()))]),
+            by_native: HashMap::new(),
             dump_tree: std::env::var_os("ELECTRUST_DUMP_TREE").is_some(),
             fatal: None,
         }
@@ -73,175 +126,269 @@ impl App {
         })
     }
 
-    /// Moves committed React batches into the scene tree; requests a frame if needed.
-    fn sync_tree(&mut self) {
-        let batches = self.runtime.batches().drain();
-        if batches.is_empty() {
-            return;
+    /// Applies what JS sent, in order: batches go to their window's tree, open
+    /// requests create a tree at once (the native window follows in
+    /// [`Self::open_pending_windows`]), close requests drop the window.
+    fn sync(&mut self) {
+        for message in self.runtime.messages().drain() {
+            match message {
+                HostMessage::Batch { window, batch } => match self.windows.get_mut(&window) {
+                    Some(state) => {
+                        tracing::debug!("window {window}: applying {} commands", batch.len());
+                        state.tree.apply_batch(&batch);
+                    }
+                    None => tracing::warn!("ignoring a batch for unknown window {window}"),
+                },
+                HostMessage::OpenWindow { id, options } => match self.windows.entry(id) {
+                    Entry::Occupied(_) => {
+                        tracing::warn!("ignoring a second open request for window {id}");
+                    }
+                    Entry::Vacant(slot) => {
+                        slot.insert(WindowState::new(options));
+                    }
+                },
+                HostMessage::CloseWindow { id } if id == MAIN_WINDOW_ID => {
+                    tracing::warn!("ignoring a close request for the main window");
+                }
+                HostMessage::CloseWindow { id } => {
+                    if self.remove_window(id).is_none() {
+                        tracing::warn!("ignoring a close request for unknown window {id}");
+                    }
+                }
+            }
         }
-        for batch in &batches {
-            tracing::debug!("applying UI batch with {} commands", batch.len());
-            self.tree.apply_batch(batch);
+        for state in self.windows.values() {
+            state.request_redraw_if_changed();
         }
-        if let Some(window) = &self.window {
+    }
+
+    fn remove_window(&mut self, id: WindowId) -> Option<WindowState> {
+        let state = self.windows.remove(&id)?;
+        if let Some(native) = &state.native {
+            self.by_native.remove(&native.window.id());
+        }
+        Some(state)
+    }
+
+    /// Creates the native windows of trees that do not have one yet.
+    fn open_pending_windows(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
+        let gpu = self.gpu.get_or_insert_with(Gpu::new);
+        for (&id, state) in &mut self.windows {
+            if state.native.is_some() {
+                continue;
+            }
+            let attributes = Window::default_attributes()
+                .with_title(state.options.title.clone())
+                .with_inner_size(LogicalSize::new(state.options.width, state.options.height))
+                .with_min_inner_size(MIN_SIZE);
+            let window = Arc::new(event_loop.create_window(attributes)?);
+            let surface = gpu.create_surface(window.clone())?;
+            self.by_native.insert(window.id(), id);
             window.request_redraw();
+            state.native = Some(NativeWindow { window, surface });
         }
-    }
-
-    fn viewport(&self) -> Option<(Viewport, f64)> {
-        let window = self.window.as_ref()?;
-        let scale = window.scale_factor();
-        let logical = window.inner_size().to_logical::<f32>(scale);
-        Some((
-            Viewport {
-                width: logical.width,
-                height: logical.height,
-            },
-            scale,
-        ))
-    }
-
-    fn redraw(&mut self) -> anyhow::Result<()> {
-        let Some((viewport, scale)) = self.viewport() else {
-            return Ok(());
-        };
-        self.tree.compute_layout(viewport)?;
-        if self.dump_tree && self.painted_generation != Some(self.tree.generation()) {
-            println!(
-                "---- scene tree (gen {}) ----\n{}",
-                self.tree.generation(),
-                self.tree.debug_dump()
-            );
-        }
-        self.scene.reset();
-        self.tree.paint(&mut self.scene, scale);
-        if let Some(gpu) = &mut self.gpu {
-            gpu.render(&self.scene, BACKGROUND)?;
-        }
-        self.painted_generation = Some(self.tree.generation());
         Ok(())
     }
 
-    fn dispatch(&mut self, target: NodeId, kind: EventKind, button: Option<PointerButton>) {
-        let (x, y) = self.cursor.unwrap_or_default();
-        let event = UiEvent {
-            target,
-            kind,
-            x,
-            y,
-            button,
+    fn redraw(&mut self, id: WindowId) -> anyhow::Result<()> {
+        let (Some(state), Some(gpu)) = (self.windows.get_mut(&id), self.gpu.as_mut()) else {
+            return Ok(());
         };
-        if let Err(e) = self.runtime.dispatch_event(&event) {
-            tracing::error!("event dispatch failed: {e:#}");
+        let Some((viewport, scale)) = state.viewport() else {
+            return Ok(());
+        };
+        state.tree.compute_layout(viewport)?;
+        if self.dump_tree && state.painted_generation != Some(state.tree.generation()) {
+            println!(
+                "---- scene tree (window {id}, gen {}) ----\n{}",
+                state.tree.generation(),
+                state.tree.debug_dump()
+            );
         }
+        state.scene.reset();
+        state.tree.paint(&mut state.scene, scale);
+        let Some(native) = &state.native else {
+            return Ok(());
+        };
+        match gpu.render(&native.surface, &state.scene, BACKGROUND)? {
+            Frame::Presented => state.painted_generation = Some(state.tree.generation()),
+            // A new window's first frame can fail like this; it must not count as painted.
+            // An occluded window is redrawn on `WindowEvent::Occluded(false)`.
+            Frame::Occluded => tracing::debug!("window {id}: frame skipped (occluded)"),
+            Frame::Retry(reason) => {
+                tracing::debug!("window {id}: frame skipped ({reason}), retrying");
+                native.window.request_redraw();
+            }
+        }
+        Ok(())
     }
 
-    fn update_hover(&mut self) {
-        let Some((x, y)) = self.cursor else { return };
-        // Layout must be current for hit-testing to be meaningful.
-        if let Some((viewport, _)) = self.viewport() {
-            let _ = self.tree.compute_layout(viewport);
+    /// The user closed a secondary window: drop it and tell JS, which unmounts its root.
+    fn close_by_user(&mut self, id: WindowId) {
+        self.remove_window(id);
+        let event = UiWindowEvent {
+            window: id,
+            kind: WindowEventKind::Closed,
+        };
+        if let Err(e) = self.runtime.dispatch_window_event(&event) {
+            tracing::error!("window event dispatch failed: {e:#}");
         }
-        let hovered = self.tree.hit_test(x, y, EventKind::PointerEnter);
-        if hovered == self.hovered {
-            return;
-        }
-        if let Some(prev) = self.hovered
-            && self
-                .tree
-                .node(prev)
-                .is_some_and(|n| n.props.listeners.contains(&EventKind::PointerLeave))
-        {
-            self.dispatch(prev, EventKind::PointerLeave, None);
-        }
-        if let Some(next) = hovered {
-            self.dispatch(next, EventKind::PointerEnter, None);
-        }
-        self.hovered = hovered;
+    }
+}
+
+/// Sends a hit-tested input event for `window` to JS.
+fn dispatch(
+    runtime: &mut UiRuntime,
+    window: WindowId,
+    state: &WindowState,
+    target: NodeId,
+    kind: EventKind,
+    button: Option<PointerButton>,
+) {
+    let (x, y) = state.cursor.unwrap_or_default();
+    let event = UiEvent {
+        window,
+        target,
+        kind,
+        x,
+        y,
+        button,
+    };
+    if let Err(e) = runtime.dispatch_event(&event) {
+        tracing::error!("event dispatch failed: {e:#}");
+    }
+}
+
+fn update_hover(runtime: &mut UiRuntime, window: WindowId, state: &mut WindowState) {
+    let Some((x, y)) = state.cursor else { return };
+    // Layout must be current for hit-testing to be meaningful.
+    if let Some((viewport, _)) = state.viewport() {
+        let _ = state.tree.compute_layout(viewport);
+    }
+    let hovered = state.tree.hit_test(x, y, EventKind::PointerEnter);
+    if hovered == state.hovered {
+        return;
+    }
+    if let Some(prev) = state.hovered
+        && state
+            .tree
+            .node(prev)
+            .is_some_and(|n| n.props.listeners.contains(&EventKind::PointerLeave))
+    {
+        dispatch(runtime, window, state, prev, EventKind::PointerLeave, None);
+    }
+    if let Some(next) = hovered {
+        dispatch(runtime, window, state, next, EventKind::PointerEnter, None);
+    }
+    state.hovered = hovered;
+}
+
+fn pointer_button(
+    runtime: &mut UiRuntime,
+    window: WindowId,
+    state: &WindowState,
+    pressed: bool,
+    button: MouseButton,
+) {
+    let Some((x, y)) = state.cursor else { return };
+    let button = match button {
+        MouseButton::Left => PointerButton::Primary,
+        MouseButton::Right => PointerButton::Secondary,
+        MouseButton::Middle => PointerButton::Auxiliary,
+        _ => return,
+    };
+    let kind = if pressed {
+        EventKind::PointerDown
+    } else {
+        EventKind::PointerUp
+    };
+    if let Some(target) = state.tree.hit_test(x, y, kind) {
+        dispatch(runtime, window, state, target, kind, Some(button));
+    }
+    if !pressed
+        && button == PointerButton::Primary
+        && let Some(target) = state.tree.hit_test(x, y, EventKind::Click)
+    {
+        dispatch(
+            runtime,
+            window,
+            state,
+            target,
+            EventKind::Click,
+            Some(button),
+        );
     }
 }
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
-            return;
+        // Batches and windows requested during bundle evaluation (the initial render).
+        self.sync();
+        if let Err(e) = self.open_pending_windows(event_loop) {
+            self.fail(event_loop, e);
         }
-        let attributes = Window::default_attributes()
-            .with_title("Electrust")
-            .with_inner_size(LogicalSize::new(800.0, 600.0))
-            .with_min_inner_size(LogicalSize::new(240.0, 160.0));
-        let window = match event_loop.create_window(attributes) {
-            Ok(w) => Arc::new(w),
-            Err(e) => return self.fail(event_loop, e.into()),
-        };
-        match Gpu::new(window.clone()) {
-            Ok(gpu) => self.gpu = Some(gpu),
-            Err(e) => return self.fail(event_loop, e),
-        }
-        self.window = Some(window);
-        // Batches committed during bundle evaluation (the initial render).
-        self.sync_tree();
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, native: NativeId, event: WindowEvent) {
+        let Some(&id) = self.by_native.get(&native) else {
+            return;
+        };
+        if let WindowEvent::CloseRequested = event {
+            if id == MAIN_WINDOW_ID {
+                return event_loop.exit();
+            }
+            self.close_by_user(id);
+            return self.sync();
+        }
+        if let WindowEvent::RedrawRequested = event {
+            if let Err(e) = self.redraw(id) {
+                self.fail(event_loop, e);
+            }
+            return;
+        }
+        let Some(state) = self.windows.get_mut(&id) else {
+            return;
+        };
+        let runtime = &mut self.runtime;
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
-                if let Some(gpu) = &mut self.gpu {
-                    gpu.resize(size.width, size.height);
-                }
-                if let Some(w) = &self.window {
-                    w.request_redraw();
+                if let (Some(gpu), Some(native)) = (&self.gpu, &mut state.native) {
+                    gpu.resize(&mut native.surface, size.width, size.height);
+                    native.window.request_redraw();
                 }
             }
-            WindowEvent::ScaleFactorChanged { .. } => {
-                if let Some(w) = &self.window {
-                    w.request_redraw();
-                }
-            }
-            WindowEvent::RedrawRequested => {
-                if let Err(e) = self.redraw() {
-                    self.fail(event_loop, e);
+            WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => {
+                if let Some(native) = &state.native {
+                    native.window.request_redraw();
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
+                let scale = state
+                    .native
+                    .as_ref()
+                    .map_or(1.0, |n| n.window.scale_factor());
                 let p = position.to_logical::<f32>(scale);
-                self.cursor = Some((p.x, p.y));
-                self.update_hover();
+                state.cursor = Some((p.x, p.y));
+                update_hover(runtime, id, state);
             }
             WindowEvent::CursorLeft { .. } => {
-                if let Some(prev) = self.hovered.take() {
-                    self.dispatch(prev, EventKind::PointerLeave, None);
+                if let Some(prev) = state.hovered.take() {
+                    dispatch(runtime, id, state, prev, EventKind::PointerLeave, None);
                 }
-                self.cursor = None;
+                state.cursor = None;
             }
-            WindowEvent::MouseInput { state, button, .. } => {
-                let Some((x, y)) = self.cursor else { return };
-                let button = match button {
-                    MouseButton::Left => PointerButton::Primary,
-                    MouseButton::Right => PointerButton::Secondary,
-                    MouseButton::Middle => PointerButton::Auxiliary,
-                    _ => return,
-                };
-                let kind = match state {
-                    ElementState::Pressed => EventKind::PointerDown,
-                    ElementState::Released => EventKind::PointerUp,
-                };
-                if let Some(target) = self.tree.hit_test(x, y, kind) {
-                    self.dispatch(target, kind, Some(button));
-                }
-                if state == ElementState::Released
-                    && button == PointerButton::Primary
-                    && let Some(target) = self.tree.hit_test(x, y, EventKind::Click)
-                {
-                    self.dispatch(target, EventKind::Click, Some(button));
-                }
+            WindowEvent::MouseInput {
+                state: button_state,
+                button,
+                ..
+            } => {
+                let pressed = button_state == ElementState::Pressed;
+                pointer_button(runtime, id, state, pressed, button);
             }
             _ => {}
         }
-        // Handlers may have committed synchronously (discrete updates).
-        self.sync_tree();
+        // Handlers may have committed synchronously (discrete updates), in any window.
+        self.sync();
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -249,7 +396,10 @@ impl ApplicationHandler for App {
             Ok(state) => state,
             Err(e) => return self.fail(event_loop, e),
         };
-        self.sync_tree();
+        self.sync();
+        if let Err(e) = self.open_pending_windows(event_loop) {
+            return self.fail(event_loop, e);
+        }
         event_loop.set_control_flow(match state {
             JsLoopState::Busy => ControlFlow::WaitUntil(Instant::now() + JS_BUSY_POLL),
             JsLoopState::Idle => ControlFlow::Wait,

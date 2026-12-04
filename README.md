@@ -82,6 +82,20 @@ paints with Vello. Clicks go back to React as events whose target was found by h
 Details, design decisions and the threading model are in [`ARCHITECTURE.md`](./ARCHITECTURE.md).
 The expected behavior of each part is specified in [`openspec/specs/`](./openspec/specs/).
 
+## Windows
+
+`createRoot()` renders into the main window. Pass `window` to open another one; each
+window is its own React root, so share state through a store (for example with
+`useSyncExternalStore`):
+
+```tsx
+createRoot().render(<App />);
+createRoot({ window: { title: "Details", width: 320, height: 200 } }).render(<Details />);
+```
+
+`unmount()` closes a window it opened. When the user closes a secondary window, its root
+unmounts (effect cleanups run); closing the main window quits the app.
+
 ## Available elements
 
 | Element | Props |

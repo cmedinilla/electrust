@@ -171,7 +171,10 @@ and border, then pushes a `push_clip_layer` with its padding box (radius
 `borderRadius - borderWidth`) around its children or glyphs; a node with an empty padding
 box skips its content. Taffy gets `Overflow::Hidden`, so such a flex item can shrink below
 its content. `paint.rs` passes parley's fonts straight to `Scene::draw_glyphs`: parley 0.14
-and Vello 0.12 share `peniko`, `skrifa` and `FontData`.
+and Vello 0.12 share `peniko`, `skrifa` and `FontData`. `display: none` maps to Taffy's
+`Display::None`, and `collect_rects` gives the hidden subtree no rect at all, so paint and
+hit-testing skip it without special cases; a hidden nested `text` contributes no runs to
+its paragraph. React's Suspense hides subtrees this way (`hideInstance`), as React DOM does.
 
 ## Subsystem status
 

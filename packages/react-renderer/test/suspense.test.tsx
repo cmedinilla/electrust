@@ -60,7 +60,7 @@ test("content that suspends again is hidden in place and restored when it resolv
   expect(hidden).toContainEqual({
     op: "updateProps",
     id: content,
-    props: { style: { width: 10, opacity: 0 }, listeners: [], testId: "content" },
+    props: { style: { width: 10, display: "none" }, listeners: [], testId: "content" },
   });
   expect(hidden).toContainEqual({ op: "setText", id: loose.id, text: "" });
   expect(bridge.model.nodes.has(content), "hidden content stays in the tree").toBe(true);

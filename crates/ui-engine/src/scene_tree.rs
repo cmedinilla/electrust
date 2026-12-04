@@ -429,6 +429,11 @@ impl SceneTree {
         };
         match node.kind {
             NodeKind::RawText => source.text.push_str(node.text.as_deref().unwrap_or("")),
+            // A hidden nested text contributes nothing; a hidden root is handled by
+            // layout (it gets no rect and is never painted).
+            NodeKind::Text
+                if id != root && node.props.style.display == Some(core_protocol::Display::None) => {
+            }
             NodeKind::Text => {
                 let span = (id != root).then(|| {
                     source.spans.push((
@@ -530,6 +535,11 @@ impl SceneTree {
         let mut stack = vec![(ROOT_NODE_ID, 0.0f32, 0.0f32)];
         while let Some((id, ox, oy)) = stack.pop() {
             let node = &self.nodes[&id];
+            // Hidden subtrees get no rect at all, so paint and hit-testing skip them
+            // (Taffy would give them a zero-size layout at the parent's origin).
+            if node.props.style.display == Some(core_protocol::Display::None) {
+                continue;
+            }
             let Ok(layout) = self.taffy.layout(node.layout_id) else {
                 continue;
             };
@@ -648,6 +658,66 @@ mod tests {
         ));
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(tree.detached_count(), 1);
+    }
+
+    #[test]
+    fn hidden_nodes_take_no_space_and_have_no_rect() {
+        let viewport = Viewport {
+            width: 400.0,
+            height: 300.0,
+        };
+        let mut tree = SceneTree::new();
+        let errors = tree.apply_batch(&batch(
+            r#"[
+            {"op":"createNode","id":1,"kind":"box","props":{"style":{"height":20}}},
+            {"op":"createNode","id":2,"kind":"box","props":{"style":{"height":20,"display":"none"}}},
+            {"op":"createNode","id":3,"kind":"box","props":{"style":{"height":20}}},
+            {"op":"createNode","id":4,"kind":"box","props":{"style":{"height":5}}},
+            {"op":"appendChild","parent":2,"child":4},
+            {"op":"appendChild","parent":0,"child":1},
+            {"op":"appendChild","parent":0,"child":2},
+            {"op":"appendChild","parent":0,"child":3}
+        ]"#,
+        ));
+        assert!(errors.is_empty(), "{errors:?}");
+        tree.compute_layout(viewport).unwrap();
+        assert_eq!(tree.layout_rect(3).map(|r| r.y), Some(20.0));
+        assert!(tree.layout_rect(2).is_none());
+        assert!(tree.layout_rect(4).is_none());
+
+        // Shown again: the hidden box takes its space back on the next layout.
+        let errors = tree.apply_batch(&batch(
+            r#"[{"op":"updateProps","id":2,"props":{"style":{"height":20}}}]"#,
+        ));
+        assert!(errors.is_empty(), "{errors:?}");
+        tree.compute_layout(viewport).unwrap();
+        assert_eq!(tree.layout_rect(2).map(|r| r.y), Some(20.0));
+        assert!(tree.layout_rect(4).is_some());
+        assert_eq!(tree.layout_rect(3).map(|r| r.y), Some(40.0));
+    }
+
+    #[test]
+    fn hidden_nodes_are_never_hit() {
+        let mut tree = SceneTree::new();
+        // The hidden box comes later, so it would win an overlap if it were hittable.
+        let errors = tree.apply_batch(&batch(
+            r#"[
+            {"op":"createNode","id":1,"kind":"box","props":{"style":{"width":50,"height":50},"listeners":["click"]}},
+            {"op":"createNode","id":2,"kind":"box","props":{"style":{"width":50,"height":50,"display":"none"},"listeners":["click"]}},
+            {"op":"createNode","id":3,"kind":"box","props":{"style":{"width":50,"height":50},"listeners":["click"]}},
+            {"op":"appendChild","parent":2,"child":3},
+            {"op":"appendChild","parent":0,"child":1},
+            {"op":"appendChild","parent":0,"child":2}
+        ]"#,
+        ));
+        assert!(errors.is_empty(), "{errors:?}");
+        tree.compute_layout(Viewport {
+            width: 400.0,
+            height: 300.0,
+        })
+        .unwrap();
+        assert_eq!(tree.hit_test(5.0, 5.0, EventKind::Click), Some(1));
+        assert_eq!(tree.hit_path(5.0, 5.0), vec![ROOT_NODE_ID, 1]);
     }
 
     #[test]

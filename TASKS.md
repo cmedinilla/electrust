@@ -49,7 +49,7 @@ React sends a batch of nodes to `ui-engine`.
 - [ ] Scroll containers (`overflow: scroll`) with Taffy offsets
 - [ ] CSS Grid (`display: grid`, `gridTemplateColumns`, ...) in the protocol
 - [ ] `position: absolute`, `inset`, `zIndex` (paint order ≠ tree order)
-- [ ] `display: none` (and use it in `hideInstance` instead of opacity 0)
+- [x] `display: none` (and use it in `hideInstance` instead of opacity 0)
 - [ ] Per-corner radii, shadows (`boxShadow` with Vello blur), gradients
 - [ ] Damage tracking: re-encode only dirty subtrees (a `Scene` per node + `append`)
 - [ ] Benchmarks (`criterion`): `apply_batch` + layout of 10k nodes

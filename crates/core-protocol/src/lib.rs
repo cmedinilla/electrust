@@ -18,9 +18,9 @@ mod style;
 mod window;
 
 pub use style::{
-    AlignItems, Color, ColorParseError, Dimension, DimensionParseError, Edges, FlexDirection,
-    FontStyle, FontWeight, FontWeightParseError, JustifyContent, LineHeight, LineHeightParseError,
-    Overflow, Style, TextAlign,
+    AlignItems, Color, ColorParseError, Dimension, DimensionParseError, Display, Edges,
+    FlexDirection, FontStyle, FontWeight, FontWeightParseError, JustifyContent, LineHeight,
+    LineHeightParseError, Overflow, Style, TextAlign,
 };
 pub use window::{
     MAIN_WINDOW_ID, WindowEvent, WindowEventKind, WindowId, WindowOptions, WindowSizeError,

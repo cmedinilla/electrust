@@ -43,6 +43,8 @@ export type Color = `#${string}`;
 
 export interface Style {
   // Layout (Taffy)
+  /** `"none"` removes the node and its subtree from layout, paint and hit-testing. */
+  display?: "flex" | "none";
   width?: Dimension;
   height?: Dimension;
   minWidth?: Dimension;

@@ -68,7 +68,10 @@ fn edges_lpa(e: proto::Edges) -> Rect<LengthPercentageAuto> {
 /// `box` nodes.
 pub(crate) fn to_taffy(_kind: proto::NodeKind, style: &proto::Style) -> Style {
     let mut s = Style {
-        display: Display::Flex,
+        display: match style.display.unwrap_or_default() {
+            proto::Display::Flex => Display::Flex,
+            proto::Display::None => Display::None,
+        },
         flex_direction: match style.flex_direction.unwrap_or_default() {
             proto::FlexDirection::Row => FlexDirection::Row,
             proto::FlexDirection::Column => FlexDirection::Column,

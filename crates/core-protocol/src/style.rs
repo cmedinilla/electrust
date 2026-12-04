@@ -215,6 +215,9 @@ pub enum JustifyContent {
 #[serde(rename_all = "camelCase", default)]
 pub struct Style {
     // ---- Layout (→ Taffy) ----
+    /// `none` removes the node and its subtree from layout, paint and hit-testing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display: Option<Display>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<Dimension>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -280,9 +283,11 @@ pub struct Style {
 
 impl Style {
     /// True if any property that affects text *shaping* differs between `self` and
-    /// `other` (color, opacity and alignment do not require re-shaping).
+    /// `other` (color, opacity and alignment do not require re-shaping). `display`
+    /// counts because a hidden nested text drops its runs from the paragraph.
     pub fn text_shaping_differs(&self, other: &Style) -> bool {
-        self.font_size != other.font_size
+        self.display != other.display
+            || self.font_size != other.font_size
             || self.font_family != other.font_family
             || self.font_weight != other.font_weight
             || self.font_style != other.font_style
@@ -354,6 +359,15 @@ pub enum FontStyle {
     #[default]
     Normal,
     Italic,
+}
+
+/// CSS `display`. An enum so `grid` can join it later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Display {
+    #[default]
+    Flex,
+    None,
 }
 
 /// CSS `overflow`, one value for both axes. An enum so `scroll` can join it later.
@@ -478,6 +492,21 @@ mod tests {
         let resized = style(r##"{"fontSize":16,"color":"#000000"}"##).unwrap();
         assert!(!base.text_shaping_differs(&recolored));
         assert!(base.text_shaping_differs(&resized));
+    }
+
+    #[test]
+    fn display_values() {
+        let hidden = style(r#"{"display":"none"}"#).unwrap();
+        assert_eq!(hidden.display, Some(Display::None));
+        assert_eq!(
+            serde_json::to_string(&hidden).unwrap(),
+            r#"{"display":"none"}"#
+        );
+        assert_eq!(
+            style(r#"{"display":"flex"}"#).unwrap().display,
+            Some(Display::Flex)
+        );
+        assert!(style(r#"{"display":"inline"}"#).is_err());
     }
 
     #[test]

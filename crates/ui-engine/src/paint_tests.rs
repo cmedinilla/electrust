@@ -409,3 +409,15 @@ fn translucent_clipping_box_fades_as_one_tight_group() {
     expected.pop_layer();
     assert!(same_encoding(&paint_at_1x(&tree), &expected));
 }
+
+#[test]
+fn hidden_node_and_its_subtree_draw_nothing() {
+    let draws = paint(&parent_child(
+        r##","display":"none","borderWidth":2,"borderColor":"#000000""##,
+        "",
+    ));
+    assert!(draws.is_empty(), "{draws:?}");
+    // Hiding only the child still draws the parent.
+    let draws = paint(&parent_child("", r#","display":"none""#));
+    assert_eq!(draws, [Draw::Color { alpha: 255 }]);
+}

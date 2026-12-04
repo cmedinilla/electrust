@@ -314,12 +314,13 @@ export const hostConfig: HostConfig<
     instance.container.instances.delete(instance.id);
   },
 
-  // Suspense visibility: approximated via opacity until `display: none` lands.
+  // Suspense visibility: like React DOM, a hidden subtree is `display: none`, so it
+  // leaves layout and hit-testing but keeps its nodes for when it is shown again.
   hideInstance(instance) {
     enqueue(instance.container, {
       op: "updateProps",
       id: instance.id,
-      props: toWireProps({ ...instance.props, style: { ...instance.props.style, opacity: 0 } }),
+      props: toWireProps({ ...instance.props, style: { ...instance.props.style, display: "none" } }),
     });
   },
   unhideInstance(instance, props) {

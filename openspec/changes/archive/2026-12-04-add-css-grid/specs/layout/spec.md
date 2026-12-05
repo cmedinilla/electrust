@@ -27,7 +27,7 @@ fractions. Tracks SHALL be separated by `columnGap` and `rowGap`.
 
 #### Scenario: Fixed and flexible columns
 - **WHEN** a 420px-wide grid has `gridTemplateColumns: [100, "1fr", "2fr"]` and `columnGap: 10`
-- **THEN** the columns start at x = 0, 110 and 230 and are 100, 100 and 200px wide
+- **THEN** the columns start at x = 0, 110 and 220 and are 100, 100 and 200px wide
 
 #### Scenario: Implicit rows
 - **WHEN** a grid with two columns, no `gridTemplateRows` and `gridAutoRows: [40]` holds five items

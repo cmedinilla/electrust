@@ -117,3 +117,22 @@ test("adding or removing a handler sends updateProps with the new listeners", as
   ]);
   await box.unmount();
 });
+
+test("grid styles cross the bridge as JSON tracks and placements", () => {
+  const style: Style = {
+    display: "grid",
+    gridTemplateColumns: [100, "1fr", { min: 50, max: "2fr" }, "min-content", "25%"],
+    gridAutoRows: [40],
+    gridColumn: { start: 1, span: 3 },
+    gridRow: -1,
+    rowGap: 4,
+    columnGap: 8,
+  };
+  expect(toWireProps({ style }).style).toEqual(style);
+
+  // @ts-expect-error a flex fraction cannot be the minimum of a minmax track
+  const fractionMin: Style = { gridTemplateColumns: [{ min: "1fr", max: 100 }] };
+  // @ts-expect-error tracks are arrays built in JS, not CSS strings
+  const cssString: Style = { gridTemplateColumns: "repeat(3, 1fr)" };
+  expect([fractionMin, cssString]).toHaveLength(2);
+});

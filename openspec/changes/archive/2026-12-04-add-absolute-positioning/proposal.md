@@ -20,7 +20,7 @@ positioned badge or dropdown tomorrow) is visible but cannot be clicked.
   values paint later and are hit-tested first; equal values keep tree order. A node
   never escapes above its parent's siblings.
 - Hit-testing finds content outside its parent's rect, unless an ancestor clips it with
-  `overflow: "hidden"`. So whatever is painted at a point is what gets hit.
+  `overflow: "hidden"` or `"scroll"`. So whatever is painted at a point is what gets hit.
 
 ## Capabilities
 
@@ -41,6 +41,6 @@ None.
 - `crates/core-protocol/src/style.rs` and `packages/react-renderer/src/protocol.ts`.
 - `crates/ui-engine`: `layout.rs` (Taffy `position` and `inset`), `paint.rs` (child
   order), `hit_test.rs` (rewritten search), and a shared "children in paint order" helper.
-- Coordination: this is the only change in the set that modifies "Paint order" and
-  "Hit path". `add-scroll-containers` makes `overflow: "scroll"` clip, and the clipping
-  rule here is phrased so that it covers that too.
+- Coordination: `add-scroll-containers` has landed, so scroll containers clip hit-testing
+  too, and wheel input (`SceneTree::scroll_by`, which walks the hit path) picks up the new
+  search. Its "Scrolled content" requirement stays true: a scroll container is a clip.

@@ -241,6 +241,8 @@ mod tests {
             x: 0.0,
             y: 0.0,
             button: None,
+            scroll_x: None,
+            scroll_y: None,
         })
         .unwrap();
         assert_eq!(
@@ -426,6 +428,8 @@ globalThis.__electrust.onEvent(() => {
             x: 0.0,
             y: 0.0,
             button: None,
+            scroll_x: None,
+            scroll_y: None,
         })
         .unwrap();
         let stack = committed_text(&rt);

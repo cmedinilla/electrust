@@ -33,6 +33,7 @@ export class SceneModel {
         return;
       case "updateProps":
       case "setText":
+      case "scrollTo":
         if (!this.nodes.has(cmd.id)) this.fail(cmd, "unknown node");
         return;
       case "appendChild":

@@ -1,12 +1,32 @@
 # Spec Delta
 
+## MODIFIED Requirements
+
+### Requirement: Display values
+
+The style SHALL support a `display` property that accepts `"flex"`, the default,
+`"grid"` and `"none"`. Values the protocol does not define SHALL fail decoding like other
+invalid enum values.
+
+#### Scenario: Hidden node
+- **WHEN** a style has `"display": "none"`
+- **THEN** it decodes to the hidden display value, and serializing it back produces `"display":"none"`
+
+#### Scenario: Grid node
+- **WHEN** a style has `"display": "grid"`
+- **THEN** it decodes to the grid display value, and serializing it back produces `"display":"grid"`
+
+#### Scenario: Unsupported value
+- **WHEN** a style has `"display": "inline"`
+- **THEN** decoding fails
+
 ## ADDED Requirements
 
 ### Requirement: Grid style properties
 
-`display` SHALL accept `"grid"`. The style SHALL support `gridTemplateColumns`,
-`gridTemplateRows` and `gridAutoRows` (arrays of grid tracks), `gridColumn` and `gridRow`
-(grid placements), and `rowGap` and `columnGap` (numbers in logical px).
+The style SHALL support `gridTemplateColumns`, `gridTemplateRows` and `gridAutoRows`
+(arrays of grid tracks), `gridColumn` and `gridRow` (grid placements), and `rowGap` and
+`columnGap` (numbers in logical px).
 
 #### Scenario: Grid container
 - **WHEN** a style has `"display": "grid", "gridTemplateColumns": [200, "1fr", "1fr"], "columnGap": 8`
@@ -35,7 +55,8 @@ SHALL NOT be used as a `min`. Any other value SHALL fail decoding.
 
 A grid placement SHALL be either a positive or negative integer line number, meaning the
 start line, or an object with optional integer `start` and `end` lines and an optional
-positive integer `span`. Line `0` and `span: 0` SHALL fail decoding.
+positive integer `span`. Line `0`, `span: 0` and lines or spans beyond 16 bits SHALL fail
+decoding.
 
 #### Scenario: Negative line
 - **WHEN** a placement is `{ "start": 1, "end": -1 }`

@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { Button } from "./Button.tsx";
 import { openDetails } from "./Details.tsx";
+import { ScrollList } from "./ScrollList.tsx";
 import { setCount, useCount } from "./store.ts";
 import { theme } from "./theme.ts";
 
@@ -13,7 +14,7 @@ const MAX = 20;
  * one batched op -> scene tree -> layout -> Vello frame.
  * "Details" opens a second window (its own React root) that shows the same count.
  * "Hide dots" takes the dots row out of layout with `display: "none"`, so the card
- * shrinks and the rows below it move up.
+ * shrinks and the rows below it move up. The list below scrolls natively.
  *
  * Until glyph rendering lands (Phase 3) text shows as placeholder bars, so the count
  * is also rendered as a progress bar and a row of dots.
@@ -90,6 +91,8 @@ export function App() {
             />
           ))}
         </box>
+
+        <ScrollList />
 
         <box style={{ flexDirection: "row", gap: 12, justifyContent: "flex-end" }}>
           <Button label="Details" onPress={openDetails} />

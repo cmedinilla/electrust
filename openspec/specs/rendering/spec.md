@@ -10,12 +10,22 @@ renders it with WGPU into the window's swapchain. Implemented in
 
 ### Requirement: Paint order
 
-Nodes SHALL be painted in tree order: each parent before its children, and siblings in
-order, so later nodes appear on top.
+Each parent SHALL be painted before its children. Siblings SHALL be painted in
+ascending `zIndex` order, and siblings with equal `zIndex` (0 by default) in tree order,
+so later nodes appear on top. `zIndex` SHALL only order a node among its siblings: a
+node and its subtree are always painted together, between its siblings.
 
 #### Scenario: Child over parent background
 - **WHEN** a box with a background contains a child box with another background
 - **THEN** the child's color is drawn over the parent's
+
+#### Scenario: Raised sibling
+- **WHEN** a parent has the children A (`zIndex: 1`) and B (no `zIndex`) that overlap
+- **THEN** A is drawn over B even though B comes later in the tree
+
+#### Scenario: zIndex does not escape the parent
+- **WHEN** a child with `zIndex: 100` is inside box P, and P's later sibling Q overlaps it
+- **THEN** Q is drawn over the child, because the child is painted as part of P
 
 ### Requirement: Box painting
 
@@ -183,3 +193,13 @@ descendants.
 #### Scenario: Hidden card
 - **WHEN** a box with a background and children has `display: "none"`
 - **THEN** none of its or its descendants' pixels are drawn
+
+### Requirement: Scroll containers clip
+
+A node with `overflow: "scroll"` SHALL clip, and fade with opacity, exactly like a node
+with `overflow: "hidden"`. Its content SHALL be drawn at its scrolled position. No
+scrollbars SHALL be drawn.
+
+#### Scenario: Scrolled list
+- **WHEN** a 100px-tall scroll container scrolled to (0, 150) holds ten 50px-tall rows
+- **THEN** only rows 4 to 6 (the ones overlapping y = 150 to 250 in content space) are visible, inside the container's padding box

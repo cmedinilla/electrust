@@ -66,8 +66,11 @@ Behavior is specified with [OpenSpec](https://github.com/Fission-AI/OpenSpec) in
    mirrored in `packages/react-renderer/src/protocol.ts` (and vice versa), with the wire
    format tests in `core-protocol/src/lib.rs` updated. Wire format: camelCase, with enums
    tagged by `"op"`.
-2. **One V8→Rust crossing per commit.** Mutations are queued in `Container.pending` and
-   sent only from `resetAfterCommit`. Do not add per-node ops.
+2. **One V8→Rust crossing per commit or per imperative flush.** Mutations are queued in
+   `Container.pending` and sent only from `resetAfterCommit`. Imperative commands issued
+   outside a commit (`scrollTo`) are queued in `Container.pendingScrolls` and go with the
+   next commit, after its mutations, or together in one op call on the next microtask.
+   Do not add per-node ops.
 3. **Functions never cross the bridge.** Handlers stay in JS; Rust only receives
    `listeners: EventKind[]`.
 4. **`bootstrap.js` must be 7-bit ASCII.** deno_core panics on any non-ASCII character

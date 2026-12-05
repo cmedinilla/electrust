@@ -16,6 +16,8 @@ export interface EventProps {
   onPointerUp?: ElectrustEventHandler;
   onPointerEnter?: ElectrustEventHandler;
   onPointerLeave?: ElectrustEventHandler;
+  /** A scroll container's offset changed; the event carries `scrollX` and `scrollY`. */
+  onScroll?: ElectrustEventHandler;
 }
 
 export interface BoxProps extends EventProps {

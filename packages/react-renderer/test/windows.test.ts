@@ -33,6 +33,7 @@ function ids(commands: UiCommand[]): NodeId[] {
       case "createNode":
       case "updateProps":
       case "setText":
+      case "scrollTo":
         return [c.id];
       case "insertBefore":
         return [c.parent, c.child, c.before];

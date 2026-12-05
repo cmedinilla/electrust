@@ -6,6 +6,7 @@
  * import { createRoot } from "@electrust/react-renderer";
  * createRoot().render(<App />);                                    // main window
  * createRoot({ window: { title: "Details" } }).render(<Details />); // a new window
+ * scrollTo(listRef.current, { y: 0 });                             // imperative scrolling
  * ```
  */
 import type { ReactNode } from "react";
@@ -14,6 +15,8 @@ import { ConcurrentRoot } from "react-reconciler/constants.js";
 
 import { type NativeBridge, nativeBridge } from "./bridge.ts";
 import { type Container, HANDLER_PROP, hostConfig } from "./host-config.ts";
+
+export { scrollTo, type ScrollToOptions } from "./host-config.ts";
 import type { UiEvent, WindowEvent, WindowId, WindowOptions } from "./protocol.ts";
 import { MAIN_WINDOW_ID, ROOT_NODE_ID } from "./protocol.ts";
 
@@ -68,6 +71,8 @@ export function createRoot(options: CreateRootOptions = {}): Root {
     pending: [],
     instances: new Map(),
     created: [],
+    pendingScrolls: [],
+    scrollFlushScheduled: false,
   };
 
   const fiberRoot = reconciler.createContainer(

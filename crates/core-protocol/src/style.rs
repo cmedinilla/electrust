@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::grid::{GridLine, GridTrack};
+
 /// A length: `100` (logical px), `"50%"`, or `"auto"`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "DimensionRepr", into = "DimensionRepr")]
@@ -120,6 +122,67 @@ impl From<EdgesRepr> for Edges {
     }
 }
 
+/// Offsets of a positioned node, one optional dimension per edge (`inset`). Accepts a
+/// single dimension (all edges) or `{ top, right, bottom, left }` (missing edges unset).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(from = "InsetRepr")]
+pub struct Inset {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top: Option<Dimension>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right: Option<Dimension>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<Dimension>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<Dimension>,
+}
+
+impl Inset {
+    pub const fn all(d: Dimension) -> Self {
+        Self {
+            top: Some(d),
+            right: Some(d),
+            bottom: Some(d),
+            left: Some(d),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum InsetRepr {
+    All(Dimension),
+    Each {
+        #[serde(default)]
+        top: Option<Dimension>,
+        #[serde(default)]
+        right: Option<Dimension>,
+        #[serde(default)]
+        bottom: Option<Dimension>,
+        #[serde(default)]
+        left: Option<Dimension>,
+    },
+}
+
+impl From<InsetRepr> for Inset {
+    fn from(value: InsetRepr) -> Self {
+        match value {
+            InsetRepr::All(d) => Inset::all(d),
+            InsetRepr::Each {
+                top,
+                right,
+                bottom,
+                left,
+            } => Inset {
+                top,
+                right,
+                bottom,
+                left,
+            },
+        }
+    }
+}
+
 /// sRGB color with straight alpha. Wire format: `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -215,9 +278,27 @@ pub enum JustifyContent {
 #[serde(rename_all = "camelCase", default)]
 pub struct Style {
     // ---- Layout (→ Taffy) ----
-    /// `none` removes the node and its subtree from layout, paint and hit-testing.
+    /// `none` removes the node and its subtree from layout, paint and hit-testing;
+    /// `grid` lays its children out with the `grid*` properties below.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display: Option<Display>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<Position>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top: Option<Dimension>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right: Option<Dimension>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<Dimension>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<Dimension>,
+    /// Shorthand for the four offsets; `top`/`right`/`bottom`/`left` override it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inset: Option<Inset>,
+    /// Paint and hit-test order among siblings only (default 0); equal values keep tree
+    /// order. It never lifts a node above its parent's siblings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub z_index: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<Dimension>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -236,8 +317,24 @@ pub struct Style {
     pub align_items: Option<AlignItems>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub justify_content: Option<JustifyContent>,
+    /// Gap on both axes; `rowGap`/`columnGap` override it per axis.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_gap: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column_gap: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid_template_columns: Option<Vec<GridTrack>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid_template_rows: Option<Vec<GridTrack>>,
+    /// Size of implicit rows, cycled; `auto` when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid_auto_rows: Option<Vec<GridTrack>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid_column: Option<GridLine>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid_row: Option<GridLine>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<Edges>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -282,6 +379,17 @@ pub struct Style {
 }
 
 impl Style {
+    /// The offsets that apply: each edge property, else the `inset` shorthand.
+    pub fn offsets(&self) -> Inset {
+        let inset = self.inset.unwrap_or_default();
+        Inset {
+            top: self.top.or(inset.top),
+            right: self.right.or(inset.right),
+            bottom: self.bottom.or(inset.bottom),
+            left: self.left.or(inset.left),
+        }
+    }
+
     /// True if any property that affects text *shaping* differs between `self` and
     /// `other` (color, opacity and alignment do not require re-shaping). `display`
     /// counts because a hidden nested text drops its runs from the paragraph.
@@ -361,22 +469,38 @@ pub enum FontStyle {
     Italic,
 }
 
-/// CSS `display`. An enum so `grid` can join it later.
+/// How a node is placed. Unlike CSS, an absolute node's containing block is always its
+/// parent's padding box (React Native / Yoga semantics).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Position {
+    /// In the parent's flow, shifted by its offsets without moving its siblings.
+    #[default]
+    Relative,
+    /// Out of the parent's flow, placed against its padding box by its offsets.
+    Absolute,
+}
+
+/// CSS `display`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Display {
     #[default]
     Flex,
+    /// Lays the children out with CSS Grid (`box` nodes only).
+    Grid,
     None,
 }
 
-/// CSS `overflow`, one value for both axes. An enum so `scroll` can join it later.
+/// CSS `overflow`, one value for both axes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Overflow {
     #[default]
     Visible,
     Hidden,
+    /// Clips like `Hidden`, and its content moves by a native-owned scroll offset.
+    Scroll,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -495,6 +619,52 @@ mod tests {
     }
 
     #[test]
+    fn positioning_values() {
+        let s = style(r#"{"position":"absolute","top":0,"right":"10%","zIndex":2}"#).unwrap();
+        assert_eq!(s.position, Some(Position::Absolute));
+        assert_eq!(s.top, Some(Dimension::Points(0.0)));
+        assert_eq!(s.right, Some(Dimension::Percent(0.1)));
+        assert_eq!(s.z_index, Some(2));
+        assert_eq!(
+            style(r#"{"position":"relative"}"#).unwrap().position,
+            Some(Position::Relative)
+        );
+    }
+
+    #[test]
+    fn inset_shorthand_and_edge_overrides() {
+        let all = style(r#"{"inset":0}"#).unwrap();
+        assert_eq!(all.offsets(), Inset::all(Dimension::Points(0.0)));
+
+        let overridden = style(r#"{"inset":0,"left":20}"#).unwrap();
+        assert_eq!(
+            overridden.offsets(),
+            Inset {
+                left: Some(Dimension::Points(20.0)),
+                ..Inset::all(Dimension::Points(0.0))
+            }
+        );
+
+        let partial = style(r#"{"inset":{"top":"auto","bottom":"5%"}}"#).unwrap();
+        assert_eq!(
+            partial.offsets(),
+            Inset {
+                top: Some(Dimension::Auto),
+                bottom: Some(Dimension::Percent(0.05)),
+                ..Inset::default()
+            }
+        );
+        assert_eq!(Style::default().offsets(), Inset::default());
+    }
+
+    #[test]
+    fn invalid_positioning_values() {
+        assert!(style(r#"{"position":"fixed"}"#).is_err());
+        assert!(style(r#"{"zIndex":1.5}"#).is_err());
+        assert!(style(r#"{"inset":"middle"}"#).is_err());
+    }
+
+    #[test]
     fn display_values() {
         let hidden = style(r#"{"display":"none"}"#).unwrap();
         assert_eq!(hidden.display, Some(Display::None));
@@ -506,7 +676,53 @@ mod tests {
             style(r#"{"display":"flex"}"#).unwrap().display,
             Some(Display::Flex)
         );
+        let grid = style(r#"{"display":"grid"}"#).unwrap();
+        assert_eq!(grid.display, Some(Display::Grid));
+        assert_eq!(
+            serde_json::to_string(&grid).unwrap(),
+            r#"{"display":"grid"}"#
+        );
         assert!(style(r#"{"display":"inline"}"#).is_err());
+    }
+
+    #[test]
+    fn grid_container() {
+        let s =
+            style(r#"{"display":"grid","gridTemplateColumns":[200,"1fr","1fr"],"columnGap":8}"#)
+                .unwrap();
+        assert_eq!(s.display, Some(Display::Grid));
+        assert_eq!(
+            s.grid_template_columns,
+            Some(vec![
+                GridTrack::Points(200.0),
+                GridTrack::Fr(1.0),
+                GridTrack::Fr(1.0)
+            ])
+        );
+        assert_eq!(s.column_gap, Some(8.0));
+        assert_eq!(s.row_gap, None);
+        // One invalid track rejects the whole style, like any other invalid value.
+        assert!(style(r#"{"gridTemplateRows":[10,"repeat(2, 1fr)"]}"#).is_err());
+    }
+
+    #[test]
+    fn grid_placement() {
+        let s = style(r#"{"gridColumn":{"start":1,"span":2},"gridRow":3}"#).unwrap();
+        assert_eq!(
+            s.grid_column,
+            Some(GridLine {
+                start: Some(1),
+                end: None,
+                span: Some(2)
+            })
+        );
+        assert_eq!(
+            s.grid_row,
+            Some(GridLine {
+                start: Some(3),
+                ..GridLine::default()
+            })
+        );
     }
 
     #[test]
@@ -519,8 +735,11 @@ mod tests {
             style(r#"{"overflow":"visible"}"#).unwrap().overflow,
             Some(Overflow::Visible)
         );
-        // Not supported yet: rejected like any other invalid enum value.
-        assert!(style(r#"{"overflow":"scroll"}"#).is_err());
+        assert_eq!(
+            style(r#"{"overflow":"scroll"}"#).unwrap().overflow,
+            Some(Overflow::Scroll)
+        );
+        assert!(style(r#"{"overflow":"auto"}"#).is_err());
         assert_eq!(serde_json::to_string(&Style::default()).unwrap(), "{}");
         let hidden = Style {
             overflow: Some(Overflow::Hidden),

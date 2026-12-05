@@ -104,10 +104,15 @@ unmounts (effect cleanups run); closing the main window quits the app.
 | `<box>` | `style`, `testID`, `onClick`, `onPointerDown`, `onPointerUp`, `onPointerEnter`, `onPointerLeave` |
 | `<text>` | Same as `<box>`; children are strings/numbers |
 
-`style` supports: `width`, `height`, `minWidth`, `minHeight`, `flexDirection`, `flexGrow`,
-`flexShrink`, `alignItems`, `justifyContent`, `gap`, `padding`, `margin`,
-`backgroundColor`, `borderRadius`, `borderWidth`, `borderColor`, `opacity`, `overflow`
-(`"visible"` or `"hidden"`), `color`, `fontSize`, `fontFamily`, `fontWeight`, `fontStyle`,
+`style` supports: `display` (`"flex"`, `"grid"` or `"none"`), `position` (`"relative"` or
+`"absolute"`), `top`, `right`, `bottom`, `left`, `inset`, `zIndex` (among siblings), `width`, `height`,
+`minWidth`, `minHeight`, `flexDirection`, `flexGrow`, `flexShrink`, `alignItems`,
+`justifyContent`, `gap`, `rowGap`, `columnGap`, `padding`, `margin`,
+`gridTemplateColumns`, `gridTemplateRows`, `gridAutoRows` (arrays of tracks: numbers,
+`"25%"`, `"1fr"`, `"auto"`, `"min-content"`, `"max-content"` or `{ min, max }`),
+`gridColumn`, `gridRow` (a line number or `{ start, end, span }`), `backgroundColor`,
+`borderRadius`, `borderWidth`, `borderColor`, `opacity`, `overflow` (`"visible"`,
+`"hidden"` or `"scroll"`), `color`, `fontSize`, `fontFamily`, `fontWeight`, `fontStyle`,
 `lineHeight`, `letterSpacing`, `textAlign`. Dimensions take numbers (logical px), `"50%"` or `"auto"`. Colors take `#rgb`, `#rrggbb` or `#rrggbbaa`.
 
 There is no DOM: `<div>` and browser APIs fail to compile.

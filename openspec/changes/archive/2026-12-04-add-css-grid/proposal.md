@@ -9,8 +9,7 @@ protocol has no way to ask for it.
 
 ## What Changes
 
-- `display` accepts `"grid"`. If `add-display-none` has not landed yet, this change
-  introduces `display` with `"flex"` and `"grid"`.
+- `display` accepts `"grid"`, next to `"flex"` (the default) and `"none"`.
 - Container properties: `gridTemplateColumns`, `gridTemplateRows` and `gridAutoRows` as
   JSON arrays of tracks, plus `rowGap` and `columnGap`. A track is a number (px), a
   percentage string, a `"<n>fr"` string, `"auto"`, `"min-content"`, `"max-content"`, or
@@ -30,16 +29,16 @@ None.
 
 ### Modified Capabilities
 
-- `ui-protocol`: adds the grid style properties and the `"grid"` display value.
+- `ui-protocol`: `"grid"` joins the display values (MODIFIED "Display values"), and adds
+  the grid style properties, track values and placement values.
 - `layout`: nodes can use grid instead of flex (MODIFIED "React Native-style defaults"),
   and adds grid track sizing, item placement and per-axis gaps.
 
 ## Impact
 
 - `crates/core-protocol/src/style.rs` and `packages/react-renderer/src/protocol.ts`
-  (new `GridTrack`, `GridLine` types).
+  (`Display::Grid`, new `GridTrack`, `GridLine` types).
 - `crates/ui-engine/src/layout.rs` (translation to Taffy grid types).
 - No change to painting or hit-testing: grid only produces rects.
-- Coordination: `add-display-none` adds `"none"` to the same `display` enum. Whichever
-  lands second extends the enum. This is the only change in the set that modifies
-  "React Native-style defaults".
+- Coordination: `add-absolute-positioning` (still pending) touches neither the requirements
+  modified here nor `display`, so the two can land in either order.

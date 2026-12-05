@@ -11,8 +11,12 @@
 - `paint` pushes children onto its stack in tree order. `hit_path` walks down from the
   root, entering a child only when it contains the point, so it can never reach content
   outside a parent's rect.
-- Clipping today is only `overflow: "hidden"` (rendering "Overflow clipping": the padding
-  box, with rounded corners).
+- Paint clips for `overflow: "hidden"` and `"scroll"` (rendering "Overflow clipping" and
+  "Scroll containers clip": the padding box, with rounded corners). Scroll containers
+  shift their descendants' rects by the scroll offset, but not their own rect, so the clip
+  stays where the container is drawn.
+- `SceneTree::scroll_by` picks the container to scroll from `hit_path`, so it inherits
+  whatever search `hit_path` does.
 
 ## Goals / Non-Goals
 
@@ -65,9 +69,8 @@ Rejected (decided with the user): overflowing flex children have the same proble
 
 ### Clip area as a rectangle, defined by "clips its content"
 
-The search asks one predicate, `clips_content(style)`, which is `overflow == Hidden`
-today. `add-scroll-containers` extends the predicate to `Scroll`. Paint already uses the
-padding box. Hit-testing intersects plain rectangles (no radii), which also keeps the
+The search asks one predicate, `clips_content(style)`: `overflow` is `Hidden` or `Scroll`,
+the same rule paint uses. Paint already uses the padding box. Hit-testing intersects plain rectangles (no radii), which also keeps the
 "Rectangular hit areas" requirement true.
 
 ## Risks / Trade-offs

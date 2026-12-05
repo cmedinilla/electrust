@@ -46,10 +46,10 @@ React sends a batch of nodes to `ui-engine`.
 - [x] Re-layout only when something changed or the viewport changed (`generation`, `layout_dirty`)
 - [x] Real opacity with `push_layer` (today it is multiplied into each color's alpha)
 - [x] `overflow: hidden` / clipping with Vello layers and radii
-- [ ] Scroll containers (`overflow: scroll`) with Taffy offsets
-- [ ] CSS Grid (`display: grid`, `gridTemplateColumns`, ...) in the protocol
-- [ ] `position: absolute`, `inset`, `zIndex` (paint order ≠ tree order)
-- [ ] `display: none` (and use it in `hideInstance` instead of opacity 0)
+- [x] Scroll containers (`overflow: scroll`) with Taffy offsets
+- [x] CSS Grid (`display: grid`, `gridTemplateColumns`, ...) in the protocol
+- [x] `position: absolute`, `inset`, `zIndex` (paint order ≠ tree order)
+- [x] `display: none` (and use it in `hideInstance` instead of opacity 0)
 - [ ] Per-corner radii, shadows (`boxShadow` with Vello blur), gradients
 - [ ] Damage tracking: re-encode only dirty subtrees (a `Scene` per node + `append`)
 - [ ] Benchmarks (`criterion`): `apply_batch` + layout of 10k nodes
@@ -89,7 +89,7 @@ React sends a batch of nodes to `ui-engine`.
 - [ ] Bubbling and capture (`onClickCapture`, `stopPropagation`, `preventDefault`) in JS from the hit path
 - [ ] Keep a `v8::Global<v8::Function>` to the dispatcher instead of one `execute_script` per event
 - [ ] `pointerMove` with per-frame *coalescing* and *continuous* priority
-- [ ] Mouse wheel / trackpad → scroll containers
+- [x] Mouse wheel / trackpad → scroll containers
 - [ ] Keyboard: `keyDown`/`keyUp`, IME (`WindowEvent::Ime`), focus and `tabIndex`
 - [ ] Cursors (`cursor: pointer`) via `Window::set_cursor`
 - [ ] Hit-testing that respects `borderRadius`, clipping and `pointerEvents: none`

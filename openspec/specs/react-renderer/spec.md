@@ -113,14 +113,18 @@ bridge.
 
 ### Requirement: Event props
 
-The props `onClick`, `onPointerDown`, `onPointerUp`, `onPointerEnter` and
-`onPointerLeave` SHALL map to the event kinds `click`, `pointerDown`, `pointerUp`,
-`pointerEnter` and `pointerLeave`, and only their presence SHALL be announced in
-`listeners`.
+The props `onClick`, `onPointerDown`, `onPointerUp`, `onPointerEnter`,
+`onPointerLeave` and `onScroll` SHALL map to the event kinds `click`, `pointerDown`,
+`pointerUp`, `pointerEnter`, `pointerLeave` and `scroll`, and only their presence SHALL
+be announced in `listeners`.
 
 #### Scenario: Hover handlers
 - **WHEN** a box has `onPointerEnter` and `onPointerLeave`
 - **THEN** its wire props contain `["pointerEnter", "pointerLeave"]`
+
+#### Scenario: Scroll handler
+- **WHEN** a box has `onScroll`
+- **THEN** its wire props contain `["scroll"]`, and a native `scroll` event for it calls the handler with `scrollX` and `scrollY`
 
 ### Requirement: Event routing
 
@@ -150,13 +154,17 @@ events to it.
 
 ### Requirement: Suspense visibility
 
-Hiding an instance SHALL send its props with `opacity: 0`, and unhiding SHALL resend its
-real props. Hiding a text run SHALL set its text to an empty string, and unhiding SHALL
-restore it.
+Hiding an instance SHALL send its props with `display: "none"` added to its style, and
+unhiding SHALL resend its real props. Hiding a text run SHALL set its text to an empty
+string, and unhiding SHALL restore it.
 
 #### Scenario: Suspense fallback shown
 - **WHEN** a subtree suspends and React hides it
-- **THEN** its nodes are sent with opacity 0 and stay in the tree
+- **THEN** its nodes are sent with `display: "none"`, stay in the tree, and take no space while the fallback is shown
+
+#### Scenario: Suspended content resolves
+- **WHEN** the hidden subtree is shown again
+- **THEN** its nodes are sent with their real props, without `display: "none"`
 
 ### Requirement: Electrust JSX runtime
 
@@ -177,3 +185,19 @@ renderer SHALL depend on the `NativeBridge` interface (`commit(window, batch)`,
 #### Scenario: Headless tests
 - **WHEN** a test passes a fake bridge to `createRoot`
 - **THEN** batches and window requests are captured without any V8 runtime
+
+### Requirement: Imperative scrolling
+
+The package SHALL export `scrollTo(instance, { x?, y? })`, which queues a `scrollTo`
+command for that host instance on its root. If a commit sends the root's pending
+commands first, the command SHALL go with them. Otherwise the root SHALL send it in its
+own op call on the next microtask, together with any other `scrollTo` calls made in
+the meantime. Calls on instances that are not attached SHALL be ignored.
+
+#### Scenario: Scroll to top from a click handler
+- **WHEN** an `onClick` handler calls `scrollTo(listRef.current, { y: 0 })` and the click changes no state
+- **THEN** one op call carrying `{ op: "scrollTo", id, y: 0 }` is made before the next macrotask
+
+#### Scenario: Scroll with a state update
+- **WHEN** a handler appends an item with `setState` and then calls `scrollTo`
+- **THEN** the `scrollTo` command is sent in the same op call as the commit's mutations, after them

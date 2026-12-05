@@ -102,6 +102,7 @@ dependencies = [
  "js-runtime",
  "png 0.17.16",
  "pollster",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",

@@ -3,7 +3,8 @@
 //! smoke test (CI) and for debugging batches.
 //!
 //! With `--render-png <dir>` it also renders the initial frame and the frame after the
-//! clicks to PNG files through the real Vello/WGPU path (this one needs a GPU).
+//! clicks, with the dots row hidden and shown again, and with the list scrolled, to PNG
+//! files through the real Vello/WGPU path (this one needs a GPU).
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -18,6 +19,7 @@ use js_runtime::{HostMessage, JsLoopState, UiRuntime};
 use ui_engine::{SceneTree, Viewport};
 
 use crate::offscreen::Offscreen;
+use crate::scroll::{LINE_HEIGHT, scroll_events};
 
 /// Device pixel ratio of the PNG frames, so text is checked at Retina density.
 const PNG_SCALE: f64 = 2.0;
@@ -82,6 +84,9 @@ pub fn run(
     if width <= 0.0 {
         bail!("state update did not reach the scene tree (progress bar width is 0)");
     }
+    toggle_dots(tokio, runtime, &mut windows, offscreen.as_mut())?;
+    scroll_list(tokio, runtime, &mut windows, offscreen.as_mut())?;
+
     let details = find_by_test_id(main(&windows), "button:Details")
         .context("no node with testID=\"button:Details\"")?;
     click(runtime, MAIN_WINDOW_ID, main(&windows), details)?;
@@ -106,12 +111,156 @@ pub fn run(
     Ok(())
 }
 
+/// Hides the dots row with `display: "none"` and shows it again: hidden, it must have
+/// no rect and give its space back to the card; shown, it must get both back.
+fn toggle_dots(
+    tokio: &tokio::runtime::Runtime,
+    runtime: &mut UiRuntime,
+    windows: &mut Windows,
+    mut offscreen: Option<&mut Offscreen>,
+) -> anyhow::Result<()> {
+    let height = |windows: &Windows, test_id: &str| {
+        let tree = main(windows);
+        find_by_test_id(tree, test_id)
+            .and_then(|id| tree.layout_rect(id))
+            .map(|r| r.height)
+    };
+    let toggle = find_by_test_id(main(windows), "button:toggle-dots")
+        .context("no node with testID=\"button:toggle-dots\"")?;
+    let card_shown = height(windows, "card").context("the card has no layout")?;
+    if height(windows, "dots").is_none() {
+        bail!("the dots row has no layout before it is hidden");
+    }
+
+    click(runtime, MAIN_WINDOW_ID, main(windows), toggle)?;
+    settle(tokio, runtime, windows)?;
+    let card_hidden = height(windows, "card").context("the card has no layout")?;
+    println!("dots hidden: card height {card_shown} -> {card_hidden}");
+    if height(windows, "dots").is_some() {
+        bail!("the dots row still has a rect after display: none");
+    }
+    if card_hidden >= card_shown {
+        bail!("hiding the dots row did not give its space back ({card_shown} -> {card_hidden})");
+    }
+    if let Some(offscreen) = offscreen.as_deref_mut() {
+        offscreen.write(main(windows), "2-dots-hidden")?;
+    }
+
+    click(runtime, MAIN_WINDOW_ID, main(windows), toggle)?;
+    settle(tokio, runtime, windows)?;
+    let card_again = height(windows, "card").context("the card has no layout")?;
+    println!("dots shown again: card height {card_again}");
+    if height(windows, "dots").is_none() || card_again != card_shown {
+        bail!("showing the dots row again did not restore its layout");
+    }
+    if let Some(offscreen) = offscreen {
+        offscreen.write(main(windows), "3-dots-shown")?;
+    }
+    Ok(())
+}
+
+/// Scrolls the demo's list with one wheel line, then back with its "Top" button
+/// (`scrollTo`), checking each offset and that `onScroll` reported it to React.
+fn scroll_list(
+    tokio: &tokio::runtime::Runtime,
+    runtime: &mut UiRuntime,
+    windows: &mut Windows,
+    offscreen: Option<&mut Offscreen>,
+) -> anyhow::Result<()> {
+    let tree = main(windows);
+    let list =
+        find_by_test_id(tree, "scroll-list").context("no node with testID=\"scroll-list\"")?;
+    let rect = tree
+        .layout_rect(list)
+        .context("the scroll list has no layout")?;
+    let (x, y) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+
+    let window = windows
+        .get_mut(&MAIN_WINDOW_ID)
+        .context("the main window is gone")?;
+    if window.tree.scroll_by(x, y, 0.0, LINE_HEIGHT) != Some(list) {
+        bail!("a wheel line over the list did not scroll it");
+    }
+    window.tree.compute_layout(window.viewport)?;
+    dispatch_scroll_events(runtime, windows, Some((x, y)))?;
+    settle(tokio, runtime, windows)?;
+    let tree = main(windows);
+    let label = text_of(tree, "scroll-offset");
+    println!(
+        "wheel over the list: offset {:?}, label {label:?}",
+        tree.scroll_offset(list)
+    );
+    if tree.scroll_offset(list) != Some((0.0, LINE_HEIGHT)) || label != "Scrolled: 40 px" {
+        bail!("wheel scrolling did not reach the list and its onScroll handler");
+    }
+    if let Some(offscreen) = offscreen {
+        offscreen.write(tree, "4-list-scrolled")?;
+    }
+
+    let top = find_by_test_id(tree, "button:Top").context("no node with testID=\"button:Top\"")?;
+    click(runtime, MAIN_WINDOW_ID, tree, top)?;
+    settle(tokio, runtime, windows)?;
+    let tree = main(windows);
+    let label = text_of(tree, "scroll-offset");
+    println!(
+        "scrollTo top: offset {:?}, label {label:?}",
+        tree.scroll_offset(list)
+    );
+    if tree.scroll_offset(list) != Some((0.0, 0.0)) || label != "Scrolled: 0 px" {
+        bail!("scrollTo did not reach the list, or its scroll event did not reach React");
+    }
+    Ok(())
+}
+
+/// The text of the paragraph with `test_id` (its raw text children, concatenated).
+fn text_of(tree: &SceneTree, test_id: &str) -> String {
+    let Some(node) = find_by_test_id(tree, test_id).and_then(|id| tree.node(id)) else {
+        return String::new();
+    };
+    node.children
+        .iter()
+        .filter_map(|c| tree.node(*c)?.text.clone())
+        .collect()
+}
+
 fn main(windows: &Windows) -> &SceneTree {
     &windows[&MAIN_WINDOW_ID].tree
 }
 
-/// Pumps JS until idle and applies every batch and window request, in order.
+/// Pumps JS until idle, applies every batch and window request in order, lays out,
+/// and delivers the `scroll` events layout caused, until nothing is left to do.
 fn settle(
+    tokio: &tokio::runtime::Runtime,
+    runtime: &mut UiRuntime,
+    windows: &mut Windows,
+) -> anyhow::Result<()> {
+    loop {
+        pump(tokio, runtime, windows)?;
+        if !dispatch_scroll_events(runtime, windows, None)? {
+            return Ok(());
+        }
+    }
+}
+
+/// Sends the pending `scroll` events of every window (see [`scroll_events`]).
+/// Returns whether any was sent.
+fn dispatch_scroll_events(
+    runtime: &mut UiRuntime,
+    windows: &mut Windows,
+    pointer: Option<(f32, f32)>,
+) -> anyhow::Result<bool> {
+    let mut sent = false;
+    for (&id, window) in windows.iter_mut() {
+        for event in scroll_events(id, &mut window.tree, pointer) {
+            runtime.dispatch_event(&event)?;
+            sent = true;
+        }
+    }
+    Ok(sent)
+}
+
+/// One round of [`settle`]: JS until idle, then its messages, then layout.
+fn pump(
     tokio: &tokio::runtime::Runtime,
     runtime: &mut UiRuntime,
     windows: &mut Windows,
@@ -173,6 +322,8 @@ fn click(
         x,
         y,
         button: Some(PointerButton::Primary),
+        scroll_x: None,
+        scroll_y: None,
     })
 }
 

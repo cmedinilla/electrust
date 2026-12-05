@@ -143,7 +143,11 @@ its own `JSX` namespace that contains only `<box>` and `<text>`. Apps enable it 
 `"jsxImportSource": "@electrust/react-renderer"`. As a side effect, `<div>` is a compile error.
 
 **ADR-006: React Native-style defaults.** `flex-direction: column`, `flex-shrink: 0`.
-This is more predictable than CSS for app UIs.
+This is more predictable than CSS for app UIs. A `box` with `display: "grid"` uses CSS
+Grid instead (Taffy's grid). Tracks travel as JSON arrays (`[100, "1fr", { min: 50,
+max: "2fr" }]`) rather than CSS strings, so the protocol stays typed and `repeat()` is
+plain JS (`Array(3).fill("1fr")`); placements are a line number or `{ start, end, span }`.
+`rowGap`/`columnGap` override `gap` per axis in flex and grid alike.
 
 **ADR-007: batch errors are not fatal.** `apply_batch` skips invalid commands, logs them
 and returns `Vec<EngineError>`, so a corrupt mutation cannot take the UI down.
@@ -171,7 +175,41 @@ and border, then pushes a `push_clip_layer` with its padding box (radius
 `borderRadius - borderWidth`) around its children or glyphs; a node with an empty padding
 box skips its content. Taffy gets `Overflow::Hidden`, so such a flex item can shrink below
 its content. `paint.rs` passes parley's fonts straight to `Scene::draw_glyphs`: parley 0.14
-and Vello 0.12 share `peniko`, `skrifa` and `FontData`.
+and Vello 0.12 share `peniko`, `skrifa` and `FontData`. `display: none` maps to Taffy's
+`Display::None`, and `collect_rects` gives the hidden subtree no rect at all, so paint and
+hit-testing skip it without special cases; a hidden nested `text` contributes no runs to
+its paragraph. React's Suspense hides subtrees this way (`hideInstance`), as React DOM does.
+
+**ADR-010: native-owned scrolling.** A `box` with `overflow: "scroll"` lays out like
+`overflow: hidden` (Taffy `Overflow::Scroll` with a scrollbar width of 0) and clips the
+same way. Its scroll offset lives in `SceneTree`, not in Taffy or React: `collect_rects`
+reads the range from Taffy's `scroll_width`/`scroll_height`, clamps the offset into it and
+shifts the container's descendants by minus the offset, so paint and hit-testing need no
+scroll logic. Changing an offset only re-collects rects (`rects_dirty`), never re-runs
+Taffy. Wheel input never waits on JS: `app-shell` converts the delta (40 px per line,
+pixel deltas to logical px) and calls `SceneTree::scroll_by`, which moves the deepest
+container under the pointer that can still move and chains outwards at the edges.
+`scrollTo` is a command resolved after the next layout, so it can reach content added in
+the same batch; React sends it with `scrollTo(ref.current, { x, y })`. Every offset that
+moves (input, `scrollTo` or clamping) is queued, and after layout the shell sends one
+`scroll` event (`scrollX`, `scrollY`) per moved container that listens (`onScroll`).
+There are no drawn scrollbars yet.
+
+**ADR-011: positioning, sibling-scoped `zIndex`, and hit-testing that follows paint.**
+`position: "absolute"` maps to Taffy's `Position::Absolute`, and the offsets (`top`,
+`right`, `bottom`, `left`, else the `inset` shorthand) to `inset`. As in React Native and
+Yoga, an absolute node's containing block is always its parent's padding box, never the
+nearest positioned ancestor as in CSS. `zIndex` orders a node among its siblings only:
+there are no CSS stacking contexts, so a node is always painted with its parent's
+subtree. `SceneTree::children_in_paint_order` is the single source of that order (stable
+sort by `zIndex`, borrowed when no child sets it): `paint.rs` draws children in it and
+`hit_path` searches them in reverse, so what is drawn on top is what is hit. `hit_path`
+is a depth-first search that does not require a parent to contain the point, so content
+outside its parent (an absolute badge, an overflowing child) can be clicked. It carries
+the intersection of the padding boxes of clipping ancestors (`clips_content`:
+`overflow: "hidden"` or `"scroll"`, the same rule paint uses) and skips whatever is
+outside it. Clip tests use rectangles, not rounded corners. The cost is O(n) per hit
+test instead of O(depth); per-subtree bounds can restore pruning if profiling asks for it.
 
 ## Subsystem status
 
@@ -180,9 +218,10 @@ and Vello 0.12 share `peniko`, `skrifa` and `FontData`.
 | Protocol + wire format tests | ✅ |
 | deno_core extension, timers, console, event bridge | ✅ (round-trip test) |
 | SceneTree + Taffy + hit-testing | ✅ (unit tests) |
-| Painting rounded rectangles, borders, group opacity and `overflow: hidden` clipping (Vello layers) | ✅ basic, no scrolling yet |
+| Painting rounded rectangles, borders, group opacity and `overflow: hidden` clipping (Vello layers) | ✅ basic |
+| Scroll containers: wheel/trackpad input, `onScroll`, `scrollTo` | ✅ basic, no scrollbars or momentum yet |
 | Text: parley shaping, inline spans, wrapping, alignment, glyphs via `draw_glyphs` | ✅ system fonts only, no bundled fonts or selection yet |
-| click / pointer down/up / enter/leave events | ✅ basic, no bubbling |
+| click / pointer down/up / enter/leave / scroll events | ✅ basic, no bubbling |
 | HMR, asset bundling, accessibility | ⏳ Phase 5 |
 
 ## Toolchain requirements

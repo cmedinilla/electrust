@@ -4,10 +4,16 @@
 //! `text` parent) is a *paragraph root*: one Taffy leaf measured by the text engine.
 //! Everything below a `text` is *inline*: it stays in the scene tree but never becomes
 //! a Taffy child, so it has no layout rect of its own.
+//!
+//! Scrolling: a `box` with `overflow: "scroll"` owns a scroll offset that lives here,
+//! not in Taffy. Rects of its descendants are shifted by minus that offset, so paint
+//! and hit-testing see content where it is drawn. Changing an offset only re-collects
+//! rects; Taffy layout is not recomputed.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use core_protocol::{NodeId, NodeKind, Props, ROOT_NODE_ID, Style, TextAlign, UiCommand};
+use core_protocol::{NodeId, NodeKind, Overflow, Props, ROOT_NODE_ID, Style, TextAlign, UiCommand};
 use taffy::prelude::*;
 
 use crate::EngineError;
@@ -30,6 +36,31 @@ pub struct Node {
     layout_id: taffy::NodeId,
 }
 
+/// A scroll container's offset changed (from input, `scrollTo` or clamping).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollChange {
+    pub id: NodeId,
+    /// The new offset, in logical px.
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Scroll position of one scroll container.
+#[derive(Debug, Clone, Copy, Default)]
+struct ScrollState {
+    offset: (f32, f32),
+    /// Reachable range from the last layout: the offset stays within `0..=range`.
+    range: (f32, f32),
+    /// A `scrollTo` waiting for the next layout, per axis.
+    requested: (Option<f32>, Option<f32>),
+}
+
+impl ScrollState {
+    fn clamp(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        (x.clamp(0.0, self.range.0), y.clamp(0.0, self.range.1))
+    }
+}
+
 /// Retained scene tree + mirrored Taffy tree + cached absolute layout.
 pub struct SceneTree {
     nodes: HashMap<NodeId, Node>,
@@ -42,6 +73,12 @@ pub struct SceneTree {
     dirty_paragraphs: HashSet<NodeId>,
     last_viewport: Option<Viewport>,
     layout_dirty: bool,
+    /// Only scroll offsets changed: rects must be re-collected, Taffy layout is valid.
+    rects_dirty: bool,
+    scroll: HashMap<NodeId, ScrollState>,
+    /// Offsets changed since the last [`SceneTree::take_scroll_changes`], last value
+    /// per node, in order of first change.
+    scroll_changes: Vec<ScrollChange>,
     /// Incremented on every change that requires a repaint.
     generation: u64,
 }
@@ -81,6 +118,9 @@ impl SceneTree {
             dirty_paragraphs: HashSet::new(),
             last_viewport: None,
             layout_dirty: true,
+            rects_dirty: false,
+            scroll: HashMap::new(),
+            scroll_changes: Vec::new(),
             generation: 0,
         }
     }
@@ -114,6 +154,50 @@ impl SceneTree {
     /// Viewport of the last layout pass, if layout has run.
     pub(crate) fn last_viewport(&self) -> Option<Viewport> {
         self.last_viewport
+    }
+
+    /// Current scroll offset of a scroll container, in logical px.
+    pub fn scroll_offset(&self, id: NodeId) -> Option<(f32, f32)> {
+        self.scroll.get(&id).map(|s| s.offset)
+    }
+
+    /// Offset changes since the previous call, at most one per container. The shell
+    /// turns them into `scroll` events after layout.
+    pub fn take_scroll_changes(&mut self) -> Vec<ScrollChange> {
+        std::mem::take(&mut self.scroll_changes)
+    }
+
+    fn record_scroll_change(&mut self, id: NodeId, (x, y): (f32, f32)) {
+        let change = ScrollChange { id, x, y };
+        match self.scroll_changes.iter_mut().find(|c| c.id == id) {
+            Some(existing) => *existing = change,
+            None => self.scroll_changes.push(change),
+        }
+    }
+
+    fn is_scroll_container(node: &Node) -> bool {
+        Self::has_layout_children(node.kind) && node.props.style.overflow == Some(Overflow::Scroll)
+    }
+
+    /// Scrolls by (`dx`, `dy`) logical px the deepest scroll container under (`x`, `y`)
+    /// that can still move in that direction, so nested containers chain outwards at
+    /// their edges. Returns the container that moved, if any. The new rects apply on
+    /// the next [`SceneTree::compute_layout`].
+    pub fn scroll_by(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> Option<NodeId> {
+        let target = self.hit_path(x, y).into_iter().rev().find_map(|id| {
+            let state = self.scroll.get(&id)?;
+            let (ox, oy) = state.offset;
+            let next = state.clamp((ox + dx, oy + dy));
+            (next != state.offset && Self::is_scroll_container(self.nodes.get(&id)?))
+                .then_some((id, next))
+        })?;
+        let (id, next) = target;
+        if let Some(state) = self.scroll.get_mut(&id) {
+            state.offset = next;
+        }
+        self.record_scroll_change(id, next);
+        self.rects_dirty = true;
+        Some(id)
     }
 
     /// The shaped paragraph rooted at `id`, if `id` is a paragraph root.
@@ -155,6 +239,9 @@ impl SceneTree {
                 node.props = props.clone();
                 self.taffy
                     .set_style(node.layout_id, to_taffy(node.kind, &node.props.style))?;
+                if !Self::is_scroll_container(node) {
+                    self.scroll.remove(id);
+                }
                 if reshape {
                     self.mark_paragraph_of(*id);
                     self.mark_paragraphs_within(*id);
@@ -182,6 +269,16 @@ impl SceneTree {
                 }
                 node.text = Some(text.clone());
                 self.mark_paragraph_of(*id);
+                Ok(())
+            }
+            UiCommand::ScrollTo { id, x, y } => {
+                let node = self.nodes.get(id).ok_or(EngineError::UnknownNode(*id))?;
+                if Self::is_scroll_container(node) {
+                    // Resolved after the next layout, so it can reach content added in
+                    // the same batch.
+                    let state = self.scroll.entry(*id).or_default();
+                    state.requested = (x.or(state.requested.0), y.or(state.requested.1));
+                }
                 Ok(())
             }
         }
@@ -313,6 +410,8 @@ impl SceneTree {
                 self.content_rects.remove(&current);
                 self.text.remove(current);
                 self.dirty_paragraphs.remove(&current);
+                self.scroll.remove(&current);
+                self.scroll_changes.retain(|c| c.id != current);
             }
         }
     }
@@ -429,6 +528,11 @@ impl SceneTree {
         };
         match node.kind {
             NodeKind::RawText => source.text.push_str(node.text.as_deref().unwrap_or("")),
+            // A hidden nested text contributes nothing; a hidden root is handled by
+            // layout (it gets no rect and is never painted).
+            NodeKind::Text
+                if id != root && node.props.style.display == Some(core_protocol::Display::None) => {
+            }
             NodeKind::Text => {
                 let span = (id != root).then(|| {
                     source.spans.push((
@@ -465,10 +569,16 @@ impl SceneTree {
         Ok(())
     }
 
-    /// Recomputes layout if the tree or the viewport changed. Returns `true` if layout ran.
+    /// Recomputes layout if the tree or the viewport changed, or only re-collects rects
+    /// if just scroll offsets changed. Returns `true` if rects changed.
     pub fn compute_layout(&mut self, viewport: Viewport) -> Result<bool, EngineError> {
         if !self.layout_dirty && self.last_viewport == Some(viewport) {
-            return Ok(false);
+            if !self.rects_dirty {
+                return Ok(false);
+            }
+            self.collect_rects();
+            self.generation += 1;
+            return Ok(true);
         }
 
         self.rebuild_dirty_paragraphs()?;
@@ -522,14 +632,22 @@ impl SceneTree {
         }
     }
 
-    /// Converts Taffy's parent-relative layouts into absolute window-space rects.
+    /// Converts Taffy's parent-relative layouts into absolute window-space rects,
+    /// shifting the content of scroll containers by their offsets (after resolving
+    /// pending `scrollTo` requests and clamping to the new ranges).
     /// Inline nodes (below a `text`) get no rect.
     fn collect_rects(&mut self) {
+        self.rects_dirty = false;
         self.rects.clear();
         self.content_rects.clear();
         let mut stack = vec![(ROOT_NODE_ID, 0.0f32, 0.0f32)];
         while let Some((id, ox, oy)) = stack.pop() {
             let node = &self.nodes[&id];
+            // Hidden subtrees get no rect at all, so paint and hit-testing skip them
+            // (Taffy would give them a zero-size layout at the parent's origin).
+            if node.props.style.display == Some(core_protocol::Display::None) {
+                continue;
+            }
             let Ok(layout) = self.taffy.layout(node.layout_id) else {
                 continue;
             };
@@ -552,13 +670,54 @@ impl SceneTree {
                     },
                 );
             }
+            let (sx, sy) = if Self::is_scroll_container(node) {
+                let range = (layout.scroll_width(), layout.scroll_height());
+                let state = self.scroll.entry(id).or_default();
+                state.range = range;
+                let wanted = (
+                    state.requested.0.take().unwrap_or(state.offset.0),
+                    state.requested.1.take().unwrap_or(state.offset.1),
+                );
+                let next = state.clamp(wanted);
+                let changed = next != state.offset;
+                state.offset = next;
+                if changed {
+                    self.record_scroll_change(id, next);
+                }
+                next
+            } else {
+                (0.0, 0.0)
+            };
+            let node = &self.nodes[&id];
             if Self::has_layout_children(node.kind) {
-                stack.extend(node.children.iter().map(|c| (*c, rect.x, rect.y)));
+                stack.extend(node.children.iter().map(|c| (*c, rect.x - sx, rect.y - sy)));
             }
         }
     }
 
-    /// Depth-first walk in paint order (parent before children, siblings in order).
+    /// Children of `id` in paint order: ascending `zIndex` (default 0), ties in tree order.
+    /// Paint draws them in this order and hit-testing searches them in reverse, so what
+    /// is drawn on top is what is hit. Borrowed (no sort) when no child sets `zIndex`.
+    pub fn children_in_paint_order(&self, id: NodeId) -> Cow<'_, [NodeId]> {
+        let Some(node) = self.nodes.get(&id) else {
+            return Cow::Borrowed(&[]);
+        };
+        let z_index = |child: &NodeId| {
+            self.nodes
+                .get(child)
+                .and_then(|n| n.props.style.z_index)
+                .unwrap_or(0)
+        };
+        if node.children.iter().all(|c| z_index(c) == 0) {
+            return Cow::Borrowed(&node.children);
+        }
+        let mut ordered = node.children.clone();
+        // Stable: equal `zIndex` keeps tree order.
+        ordered.sort_by_key(z_index);
+        Cow::Owned(ordered)
+    }
+
+    /// Depth-first walk in tree order (parent before children, siblings in order).
     pub fn walk(&self, mut visit: impl FnMut(&Node, usize)) {
         let mut stack = vec![(ROOT_NODE_ID, 0usize)];
         while let Some((id, depth)) = stack.pop() {
@@ -648,6 +807,66 @@ mod tests {
         ));
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(tree.detached_count(), 1);
+    }
+
+    #[test]
+    fn hidden_nodes_take_no_space_and_have_no_rect() {
+        let viewport = Viewport {
+            width: 400.0,
+            height: 300.0,
+        };
+        let mut tree = SceneTree::new();
+        let errors = tree.apply_batch(&batch(
+            r#"[
+            {"op":"createNode","id":1,"kind":"box","props":{"style":{"height":20}}},
+            {"op":"createNode","id":2,"kind":"box","props":{"style":{"height":20,"display":"none"}}},
+            {"op":"createNode","id":3,"kind":"box","props":{"style":{"height":20}}},
+            {"op":"createNode","id":4,"kind":"box","props":{"style":{"height":5}}},
+            {"op":"appendChild","parent":2,"child":4},
+            {"op":"appendChild","parent":0,"child":1},
+            {"op":"appendChild","parent":0,"child":2},
+            {"op":"appendChild","parent":0,"child":3}
+        ]"#,
+        ));
+        assert!(errors.is_empty(), "{errors:?}");
+        tree.compute_layout(viewport).unwrap();
+        assert_eq!(tree.layout_rect(3).map(|r| r.y), Some(20.0));
+        assert!(tree.layout_rect(2).is_none());
+        assert!(tree.layout_rect(4).is_none());
+
+        // Shown again: the hidden box takes its space back on the next layout.
+        let errors = tree.apply_batch(&batch(
+            r#"[{"op":"updateProps","id":2,"props":{"style":{"height":20}}}]"#,
+        ));
+        assert!(errors.is_empty(), "{errors:?}");
+        tree.compute_layout(viewport).unwrap();
+        assert_eq!(tree.layout_rect(2).map(|r| r.y), Some(20.0));
+        assert!(tree.layout_rect(4).is_some());
+        assert_eq!(tree.layout_rect(3).map(|r| r.y), Some(40.0));
+    }
+
+    #[test]
+    fn hidden_nodes_are_never_hit() {
+        let mut tree = SceneTree::new();
+        // The hidden box comes later, so it would win an overlap if it were hittable.
+        let errors = tree.apply_batch(&batch(
+            r#"[
+            {"op":"createNode","id":1,"kind":"box","props":{"style":{"width":50,"height":50},"listeners":["click"]}},
+            {"op":"createNode","id":2,"kind":"box","props":{"style":{"width":50,"height":50,"display":"none"},"listeners":["click"]}},
+            {"op":"createNode","id":3,"kind":"box","props":{"style":{"width":50,"height":50},"listeners":["click"]}},
+            {"op":"appendChild","parent":2,"child":3},
+            {"op":"appendChild","parent":0,"child":1},
+            {"op":"appendChild","parent":0,"child":2}
+        ]"#,
+        ));
+        assert!(errors.is_empty(), "{errors:?}");
+        tree.compute_layout(Viewport {
+            width: 400.0,
+            height: 300.0,
+        })
+        .unwrap();
+        assert_eq!(tree.hit_test(5.0, 5.0, EventKind::Click), Some(1));
+        assert_eq!(tree.hit_path(5.0, 5.0), vec![ROOT_NODE_ID, 1]);
     }
 
     #[test]

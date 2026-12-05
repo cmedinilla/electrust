@@ -15,8 +15,8 @@ Rust source of truth is `crates/core-protocol`; the TypeScript mirror is
 The protocol SHALL define exactly these mutation commands, each encoded as an object
 tagged by an `op` field with camelCase names: `createNode` (`id`, `kind`, optional
 `props`), `updateProps` (`id`, `props`), `appendChild` (`parent`, `child`),
-`insertBefore` (`parent`, `child`, `before`), `removeChild` (`parent`, `child`) and
-`setText` (`id`, `text`).
+`insertBefore` (`parent`, `child`, `before`), `removeChild` (`parent`, `child`),
+`setText` (`id`, `text`) and `scrollTo` (`id`, optional `x`, optional `y`).
 
 #### Scenario: Deserializing a batch produced by JS
 - **WHEN** Rust receives `[{ "op": "createNode", "id": 1, "kind": "box" }, { "op": "appendChild", "parent": 0, "child": 1 }]`
@@ -25,6 +25,10 @@ tagged by an `op` field with camelCase names: `createNode` (`id`, `kind`, option
 #### Scenario: Omitted props default to empty
 - **WHEN** a `createNode` command has no `props` field
 - **THEN** the node is created with an empty style and no listeners
+
+#### Scenario: Scroll on one axis
+- **WHEN** Rust receives `{ "op": "scrollTo", "id": 5, "y": 120 }`
+- **THEN** it decodes to a scroll command for node 5 with no x and a y of 120
 
 ### Requirement: Batches
 
@@ -113,8 +117,8 @@ The style SHALL support the paint properties `backgroundColor`, `borderRadius`,
 - **THEN** every field decodes and is available to the text engine
 
 #### Scenario: Overflow values
-- **WHEN** a style has `"overflow": "hidden"`
-- **THEN** it decodes to hidden overflow; the accepted values are `visible` and `hidden`, and any other value fails decoding like other invalid enum values
+- **WHEN** a style has `"overflow": "scroll"`
+- **THEN** it decodes to scrolling overflow; the accepted values are `visible`, `hidden` and `scroll`, and any other value fails decoding like other invalid enum values
 
 ### Requirement: Unknown style properties
 
@@ -127,13 +131,19 @@ Style properties that the protocol does not define SHALL be ignored, not rejecte
 ### Requirement: UI events
 
 Native-to-JS events SHALL carry `window` (the window id), `target` (node id), `kind`
-(`click`, `pointerDown`, `pointerUp`, `pointerEnter`, `pointerLeave`), `x` and `y` in
-logical pixels relative to that window, and an optional `button` (`primary`,
-`secondary`, `auxiliary`).
+(`click`, `pointerDown`, `pointerUp`, `pointerEnter`, `pointerLeave`, `scroll`), `x` and
+`y` in logical pixels relative to that window, and an optional `button` (`primary`,
+`secondary`, `auxiliary`). A `scroll` event SHALL also carry `scrollX` and `scrollY`, the
+target's new scroll offset; its `x` and `y` SHALL be the pointer position when input
+caused it, and 0 otherwise.
 
 #### Scenario: Serializing a click
 - **WHEN** Rust serializes a primary click on node 4 at (1, 2) in the main window
 - **THEN** the JSON is `{"window":0,"target":4,"kind":"click","x":1.0,"y":2.0,"button":"primary"}`
+
+#### Scenario: Serializing a scroll
+- **WHEN** Rust serializes a scroll of node 5 in the main window to offset (0, 120), caused by `scrollTo`
+- **THEN** the JSON is `{"window":0,"target":5,"kind":"scroll","x":0.0,"y":0.0,"scrollX":0.0,"scrollY":120.0}`
 
 ### Requirement: Window identity
 
@@ -217,3 +227,84 @@ negative values allowed.
 #### Scenario: Negative line height
 - **WHEN** a style has `"lineHeight": -4`
 - **THEN** deserialization fails
+
+### Requirement: Display values
+
+The style SHALL support a `display` property that accepts `"flex"`, the default,
+`"grid"` and `"none"`. Values the protocol does not define SHALL fail decoding like other
+invalid enum values.
+
+#### Scenario: Hidden node
+- **WHEN** a style has `"display": "none"`
+- **THEN** it decodes to the hidden display value, and serializing it back produces `"display":"none"`
+
+#### Scenario: Grid node
+- **WHEN** a style has `"display": "grid"`
+- **THEN** it decodes to the grid display value, and serializing it back produces `"display":"grid"`
+
+#### Scenario: Unsupported value
+- **WHEN** a style has `"display": "inline"`
+- **THEN** decoding fails
+
+### Requirement: Grid style properties
+
+The style SHALL support `gridTemplateColumns`, `gridTemplateRows` and `gridAutoRows`
+(arrays of grid tracks), `gridColumn` and `gridRow` (grid placements), and `rowGap` and
+`columnGap` (numbers in logical px).
+
+#### Scenario: Grid container
+- **WHEN** a style has `"display": "grid", "gridTemplateColumns": [200, "1fr", "1fr"], "columnGap": 8`
+- **THEN** it decodes to a grid with three column tracks and a column gap of 8
+
+#### Scenario: Placement
+- **WHEN** a style has `"gridColumn": { "start": 1, "span": 2 }, "gridRow": 3`
+- **THEN** it decodes to a column placement starting at line 1 spanning 2 tracks, and a row placement starting at line 3
+
+### Requirement: Grid track values
+
+A grid track SHALL be a number (logical px), a percentage string (`"25%"`), a flex
+fraction string (`"1fr"`, `"0.5fr"`), `"auto"`, `"min-content"`, `"max-content"`, or an
+object `{ "min": <track>, "max": <track> }` meaning `minmax(min, max)`. A flex fraction
+SHALL NOT be used as a `min`. Any other value SHALL fail decoding.
+
+#### Scenario: Minmax track
+- **WHEN** a track is `{ "min": 100, "max": "1fr" }`
+- **THEN** it decodes to a track at least 100px wide that takes one share of the free space
+
+#### Scenario: Invalid tracks
+- **WHEN** a track is `"repeat(3, 1fr)"`, `"-1fr"` or `{ "min": "1fr", "max": 100 }`
+- **THEN** decoding fails
+
+### Requirement: Grid placement values
+
+A grid placement SHALL be either a positive or negative integer line number, meaning the
+start line, or an object with optional integer `start` and `end` lines and an optional
+positive integer `span`. Line `0`, `span: 0` and lines or spans beyond 16 bits SHALL fail
+decoding.
+
+#### Scenario: Negative line
+- **WHEN** a placement is `{ "start": 1, "end": -1 }`
+- **THEN** it decodes to an item spanning from the first to the last explicit line
+
+### Requirement: Positioning style properties
+
+The style SHALL support `position` (`"relative"`, the default, or `"absolute"`), the
+offsets `top`, `right`, `bottom` and `left` (each a style dimension), the shorthand
+`inset` (a dimension for all four edges, or an object with optional `top`, `right`,
+`bottom`, `left` dimensions) and `zIndex` (an integer, default 0).
+
+#### Scenario: Pinned to a corner
+- **WHEN** a style has `"position": "absolute", "top": 0, "right": "10%", "zIndex": 2`
+- **THEN** it decodes to absolute positioning with a top offset of 0, a right offset of 10% and z-index 2
+
+#### Scenario: Inset shorthand
+- **WHEN** a style has `"inset": 0`
+- **THEN** all four offsets decode to 0
+
+#### Scenario: Edge overrides the shorthand
+- **WHEN** a style has `"inset": 0, "left": 20`
+- **THEN** the left offset is 20 and the other three are 0
+
+#### Scenario: Invalid values
+- **WHEN** a style has `"position": "fixed"` or `"zIndex": 1.5`
+- **THEN** decoding fails

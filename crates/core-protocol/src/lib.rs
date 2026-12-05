@@ -14,13 +14,15 @@
 //! The TypeScript mirror of these types lives in
 //! `packages/react-renderer/src/protocol.ts` and **must be kept in sync**.
 
+mod grid;
 mod style;
 mod window;
 
+pub use grid::{GridLine, GridLineParseError, GridTrack, GridTrackParseError};
 pub use style::{
-    AlignItems, Color, ColorParseError, Dimension, DimensionParseError, Edges, FlexDirection,
-    FontStyle, FontWeight, FontWeightParseError, JustifyContent, LineHeight, LineHeightParseError,
-    Overflow, Style, TextAlign,
+    AlignItems, Color, ColorParseError, Dimension, DimensionParseError, Display, Edges,
+    FlexDirection, FontStyle, FontWeight, FontWeightParseError, Inset, JustifyContent, LineHeight,
+    LineHeightParseError, Overflow, Position, Style, TextAlign,
 };
 pub use window::{
     MAIN_WINDOW_ID, WindowEvent, WindowEventKind, WindowId, WindowOptions, WindowSizeError,
@@ -59,6 +61,8 @@ pub enum EventKind {
     PointerUp,
     PointerEnter,
     PointerLeave,
+    /// A scroll container's offset changed (input, `scrollTo` or clamping).
+    Scroll,
 }
 
 /// Serializable props of a host node. Function props (event handlers) never cross the
@@ -101,6 +105,16 @@ pub enum UiCommand {
     RemoveChild { parent: NodeId, child: NodeId },
     /// Set the content of a [`NodeKind::RawText`] node.
     SetText { id: NodeId, text: String },
+    /// Scroll a scroll container to (`x`, `y`) in logical px, clamped to its range after
+    /// the next layout. A missing axis keeps its current offset. Ignored for nodes that
+    /// are not scroll containers.
+    ScrollTo {
+        id: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        y: Option<f32>,
+    },
 }
 
 /// One React commit worth of mutations, applied atomically by the UI engine.
@@ -129,6 +143,11 @@ pub struct UiEvent {
     pub y: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub button: Option<PointerButton>,
+    /// The target's new scroll offset, for `scroll` events only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll_x: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll_y: Option<f32>,
 }
 
 #[cfg(test)]
@@ -174,11 +193,49 @@ mod tests {
             x: 1.0,
             y: 2.0,
             button: Some(PointerButton::Primary),
+            scroll_x: None,
+            scroll_y: None,
         };
         let json = serde_json::to_string(&ev).unwrap();
         assert_eq!(
             json,
             r#"{"window":0,"target":4,"kind":"click","x":1.0,"y":2.0,"button":"primary"}"#
+        );
+    }
+
+    #[test]
+    fn deserializes_scroll_on_one_axis() {
+        let cmd: UiCommand = serde_json::from_str(r#"{ "op": "scrollTo", "id": 5, "y": 120 }"#)
+            .expect("valid scrollTo");
+        assert_eq!(
+            cmd,
+            UiCommand::ScrollTo {
+                id: 5,
+                x: None,
+                y: Some(120.0)
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&cmd).unwrap(),
+            r#"{"op":"scrollTo","id":5,"y":120.0}"#
+        );
+    }
+
+    #[test]
+    fn serializes_scroll_event_for_js() {
+        let ev = UiEvent {
+            window: MAIN_WINDOW_ID,
+            target: 5,
+            kind: EventKind::Scroll,
+            x: 0.0,
+            y: 0.0,
+            button: None,
+            scroll_x: Some(0.0),
+            scroll_y: Some(120.0),
+        };
+        assert_eq!(
+            serde_json::to_string(&ev).unwrap(),
+            r#"{"window":0,"target":5,"kind":"scroll","x":0.0,"y":0.0,"scrollX":0.0,"scrollY":120.0}"#
         );
     }
 }

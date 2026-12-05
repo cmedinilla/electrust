@@ -20,11 +20,12 @@ use vello::Scene;
 use vello::peniko::Color;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::{Window, WindowId as NativeId};
 
 use crate::gpu::{Frame, Gpu, WindowSurface};
+use crate::scroll::{scroll_events, wheel_delta};
 
 /// How often to come back and pump JS while it has pending timers/promises.
 const JS_BUSY_POLL: Duration = Duration::from_millis(4);
@@ -198,6 +199,8 @@ impl App {
             return Ok(());
         };
         state.tree.compute_layout(viewport)?;
+        // Layout resolves `scrollTo` requests and clamps offsets; report what moved.
+        dispatch_scroll_events(&mut self.runtime, id, state, None);
         if self.dump_tree && state.painted_generation != Some(state.tree.generation()) {
             println!(
                 "---- scene tree (window {id}, gen {}) ----\n{}",
@@ -236,6 +239,50 @@ impl App {
     }
 }
 
+/// Sends a `scroll` event for every listening container whose offset changed. Call it
+/// after layout; `pointer` is set when wheel input caused the changes.
+fn dispatch_scroll_events(
+    runtime: &mut UiRuntime,
+    window: WindowId,
+    state: &mut WindowState,
+    pointer: Option<(f32, f32)>,
+) {
+    for event in scroll_events(window, &mut state.tree, pointer) {
+        if let Err(e) = runtime.dispatch_event(&event) {
+            tracing::error!("event dispatch failed: {e:#}");
+        }
+    }
+}
+
+/// Scrolls the container under the pointer and reports the change to JS. The redraw
+/// follows from the tree's new generation.
+fn wheel(
+    runtime: &mut UiRuntime,
+    window: WindowId,
+    state: &mut WindowState,
+    delta: MouseScrollDelta,
+) {
+    let (Some((x, y)), Some((viewport, scale))) = (state.cursor, state.viewport()) else {
+        return;
+    };
+    // Hit-testing needs current rects.
+    if let Err(e) = state.tree.compute_layout(viewport) {
+        tracing::error!("layout failed: {e:#}");
+        return;
+    }
+    let (dx, dy) = wheel_delta(delta, scale);
+    if state.tree.scroll_by(x, y, dx, dy).is_none() {
+        return;
+    }
+    if let Err(e) = state.tree.compute_layout(viewport) {
+        tracing::error!("layout failed: {e:#}");
+        return;
+    }
+    dispatch_scroll_events(runtime, window, state, Some((x, y)));
+    // What is under the pointer moved with the content.
+    update_hover(runtime, window, state);
+}
+
 /// Sends a hit-tested input event for `window` to JS.
 fn dispatch(
     runtime: &mut UiRuntime,
@@ -253,6 +300,8 @@ fn dispatch(
         x,
         y,
         button,
+        scroll_x: None,
+        scroll_y: None,
     };
     if let Err(e) = runtime.dispatch_event(&event) {
         tracing::error!("event dispatch failed: {e:#}");
@@ -344,7 +393,8 @@ impl ApplicationHandler for App {
             if let Err(e) = self.redraw(id) {
                 self.fail(event_loop, e);
             }
-            return;
+            // `scroll` handlers may have committed synchronously.
+            return self.sync();
         }
         let Some(state) = self.windows.get_mut(&id) else {
             return;
@@ -385,6 +435,7 @@ impl ApplicationHandler for App {
                 let pressed = button_state == ElementState::Pressed;
                 pointer_button(runtime, id, state, pressed, button);
             }
+            WindowEvent::MouseWheel { delta, .. } => wheel(runtime, id, state, delta),
             _ => {}
         }
         // Handlers may have committed synchronously (discrete updates), in any window.

@@ -14,6 +14,7 @@ mod app;
 mod gpu;
 mod headless;
 mod offscreen;
+mod scroll;
 
 use std::path::PathBuf;
 

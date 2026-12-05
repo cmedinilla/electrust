@@ -134,3 +134,13 @@ changes. A change in available width alone SHALL only re-break and re-align its 
 #### Scenario: Window resize
 - **WHEN** the window is resized and no text or text style changed
 - **THEN** no paragraph is re-shaped, and lines are re-broken for the new widths
+
+### Requirement: Hidden inline text
+
+A nested `text` with `display: "none"` inside a paragraph SHALL contribute none of its
+runs, or its nested texts' runs, to the paragraph. Showing it again SHALL rebuild the
+paragraph with them.
+
+#### Scenario: Hidden span
+- **WHEN** a paragraph has the runs `"Hello "`, a nested text `"cruel "` with `display: "none"`, and `"world"`
+- **THEN** the paragraph's text is `"Hello world"`

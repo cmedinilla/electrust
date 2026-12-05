@@ -1,11 +1,12 @@
 //! Encodes the laid-out scene tree into a Vello scene (CPU-side only).
 
-use core_protocol::{Color, NodeId, NodeKind, Overflow, ROOT_NODE_ID};
+use core_protocol::{Color, NodeId, NodeKind, ROOT_NODE_ID};
 use parley::PositionedLayoutItem;
 use vello::kurbo::{Affine, Diagonal2, Rect, RoundedRect, Stroke};
 use vello::peniko::{Color as VColor, Fill, Mix};
 use vello::{FontEmbolden, Glyph, Scene};
 
+use crate::layout::clips_content;
 use crate::{Node, SceneTree};
 
 /// Outline expansion for synthetic bold, as a fraction of the font size.
@@ -35,8 +36,9 @@ impl SceneTree {
     /// in physical px. A laid-out node with 0 < opacity < 1 paints its subtree into a
     /// Vello layer blended once with that opacity (group opacity, as in CSS); opacity 0
     /// skips the subtree. Inline spans are faded through their glyph color instead.
-    /// A node with `overflow: hidden` draws its background and border, then clips its
-    /// children (or its glyphs) to its rounded padding box with a Vello clip layer.
+    /// A node with `overflow: hidden` or `scroll` draws its background and border, then
+    /// clips its children (or its glyphs) to its rounded padding box with a Vello clip
+    /// layer.
     pub fn paint(&self, scene: &mut Scene, scale: f64) {
         let transform = Affine::scale(scale);
         // Opacity must not clip overflowing children, so groups of nodes that do not clip
@@ -67,7 +69,9 @@ impl SceneTree {
             }
             let style = &node.props.style;
             let has_size = r.width > 0.0 && r.height > 0.0;
-            let clips = style.overflow == Some(Overflow::Hidden);
+            // A scroll container clips like a hidden one; its children's rects are
+            // already shifted by its scroll offset.
+            let clips = clips_content(style);
             if clips && !has_size {
                 // Everything inside would be clipped away.
                 continue;
@@ -115,7 +119,9 @@ impl SceneTree {
             // A paragraph root draws its inline subtree itself.
             let is_paragraph = matches!(node.kind, NodeKind::Text | NodeKind::RawText);
             if !is_paragraph && content_visible {
-                stack.extend(node.children.iter().rev().map(|c| Visit::Enter(*c)));
+                // Reversed onto the stack, so the lowest `zIndex` is painted first.
+                let children = self.children_in_paint_order(id);
+                stack.extend(children.iter().rev().map(|c| Visit::Enter(*c)));
             }
 
             if has_size {

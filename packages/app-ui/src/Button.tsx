@@ -9,6 +9,8 @@ interface ButtonProps {
   color?: Color;
   hoverColor?: Color;
   pressedColor?: Color;
+  /** Stable id for tests when the label changes; defaults to `button:<label>`. */
+  testID?: string;
 }
 
 /** A pressable box. Hover/pressed states exercise pointer events end to end. */
@@ -18,13 +20,14 @@ export function Button({
   color = theme.accent,
   hoverColor = theme.accentHover,
   pressedColor = theme.accentPressed,
+  testID = `button:${label}`,
 }: ButtonProps) {
   const [hovered, setHovered] = useState(false);
   const [pressed, setPressed] = useState(false);
 
   return (
     <box
-      testID={`button:${label}`}
+      testID={testID}
       onClick={onPress}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => {

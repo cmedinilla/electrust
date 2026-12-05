@@ -4,7 +4,9 @@
  * Design: the reconciler never talks to Rust per node. Every host mutation is
  * appended to `pending` and the whole list is flushed in ONE op call from
  * `resetAfterCommit`, so a commit costs a single V8 -> Rust crossing regardless of
- * how many nodes changed.
+ * how many nodes changed. `scrollTo` calls made outside a commit are the one exception:
+ * they are queued apart and sent together on the next microtask (or with the next
+ * commit, after its mutations, if one comes first).
  *
  * Render-phase work (`createInstance`, `appendInitialChild`, ...) also enqueues
  * commands: those instances only become visible when attached to the root during the
@@ -62,6 +64,10 @@ export interface Container {
   readonly instances: Map<NodeId, Instance>;
   /** Instances created since the previous commit: the candidates for discarding. */
   created: Array<Instance | TextInstance>;
+  /** `scrollTo` commands, sent after the next commit's mutations or on a microtask. */
+  pendingScrolls: UiCommand[];
+  /** A microtask flush of `pendingScrolls` is already scheduled. */
+  scrollFlushScheduled: boolean;
 }
 type HostContext = { insideText: boolean };
 type TimeoutHandle = unknown;
@@ -74,6 +80,7 @@ const EVENT_PROPS: Record<string, EventKind> = {
   onPointerUp: "pointerUp",
   onPointerEnter: "pointerEnter",
   onPointerLeave: "pointerLeave",
+  onScroll: "scroll",
 };
 export const HANDLER_PROP: Record<EventKind, keyof Props> = {
   click: "onClick",
@@ -81,6 +88,7 @@ export const HANDLER_PROP: Record<EventKind, keyof Props> = {
   pointerUp: "onPointerUp",
   pointerEnter: "onPointerEnter",
   pointerLeave: "onPointerLeave",
+  scroll: "onScroll",
 };
 
 /** Strips functions/children and announces registered listeners instead. */
@@ -134,6 +142,7 @@ function commandIds(cmd: UiCommand): NodeId[] {
     case "createNode":
     case "updateProps":
     case "setText":
+    case "scrollTo":
       return [cmd.id];
     case "appendChild":
     case "removeChild":
@@ -165,6 +174,40 @@ function withoutDiscardedWork(c: Container): UiCommand[] {
     }
     return discarded < ids.length;
   });
+}
+
+function flushScrolls(c: Container): void {
+  c.scrollFlushScheduled = false;
+  const batch = c.pendingScrolls;
+  c.pendingScrolls = [];
+  if (batch.length === 0 || c.closed) return;
+  c.bridge.commit(c.window, batch);
+}
+
+/** Options of {@link scrollTo}: logical px; an omitted axis keeps its offset. */
+export interface ScrollToOptions {
+  x?: number;
+  y?: number;
+}
+
+/**
+ * Scrolls a host instance with `overflow: "scroll"` (for example `ref.current`). The
+ * native side clamps the offset to the container's range after its next layout.
+ * Instances that are not attached to their root are ignored.
+ */
+export function scrollTo(instance: unknown, options: ScrollToOptions): void {
+  const target = instance as Instance | null | undefined;
+  if (!target || target.kind === "rawText" || !target.container) return;
+  const c = target.container;
+  if (c.closed || !isAttached(target, c)) return;
+  const cmd: UiCommand = { op: "scrollTo", id: target.id };
+  if (options.x !== undefined) cmd.x = options.x;
+  if (options.y !== undefined) cmd.y = options.y;
+  c.pendingScrolls.push(cmd);
+  if (!c.scrollFlushScheduled) {
+    c.scrollFlushScheduled = true;
+    queueMicrotask(() => flushScrolls(c));
+  }
 }
 
 export const hostConfig: HostConfig<
@@ -260,8 +303,10 @@ export const hostConfig: HostConfig<
   // ---- Commit phase -------------------------------------------------------------
   prepareForCommit: () => null,
   resetAfterCommit(c) {
-    const batch = withoutDiscardedWork(c);
+    // Scrolls go last, so they apply to the content this commit adds.
+    const batch = [...withoutDiscardedWork(c), ...c.pendingScrolls];
     c.pending = [];
+    c.pendingScrolls = [];
     // A closed root's window no longer exists natively: its unmount commit is dropped.
     if (batch.length === 0 || c.closed) return;
     c.bridge.commit(c.window, batch);
@@ -314,12 +359,13 @@ export const hostConfig: HostConfig<
     instance.container.instances.delete(instance.id);
   },
 
-  // Suspense visibility: approximated via opacity until `display: none` lands.
+  // Suspense visibility: like React DOM, a hidden subtree is `display: none`, so it
+  // leaves layout and hit-testing but keeps its nodes for when it is shown again.
   hideInstance(instance) {
     enqueue(instance.container, {
       op: "updateProps",
       id: instance.id,
-      props: toWireProps({ ...instance.props, style: { ...instance.props.style, opacity: 0 } }),
+      props: toWireProps({ ...instance.props, style: { ...instance.props.style, display: "none" } }),
     });
   },
   unhideInstance(instance, props) {

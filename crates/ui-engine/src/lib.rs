@@ -20,11 +20,17 @@ mod text;
 
 pub use error::EngineError;
 pub use layout::{LayoutRect, Viewport};
-pub use scene_tree::{Node, SceneTree};
+pub use scene_tree::{Node, SceneTree, ScrollChange};
 
 pub use vello;
 
 #[cfg(test)]
+mod grid_tests;
+#[cfg(test)]
 mod paint_tests;
+#[cfg(test)]
+mod position_tests;
+#[cfg(test)]
+mod scroll_tests;
 #[cfg(test)]
 mod text_tests;

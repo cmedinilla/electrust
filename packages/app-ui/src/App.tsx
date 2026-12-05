@@ -1,5 +1,8 @@
+import { useState } from "react";
+
 import { Button } from "./Button.tsx";
 import { openDetails } from "./Details.tsx";
+import { ScrollList } from "./ScrollList.tsx";
 import { setCount, useCount } from "./store.ts";
 import { theme } from "./theme.ts";
 
@@ -10,6 +13,8 @@ const MAX = 20;
  * native click -> hit-test (Taffy rects) -> V8 handler -> setState -> reconcile ->
  * one batched op -> scene tree -> layout -> Vello frame.
  * "Details" opens a second window (its own React root) that shows the same count.
+ * "Hide dots" takes the dots row out of layout with `display: "none"`, so the card
+ * shrinks and the rows below it move up. The list below scrolls natively.
  *
  * Until glyph rendering lands (Phase 3) text shows as placeholder bars, so the count
  * is also rendered as a progress bar and a row of dots.
@@ -17,6 +22,7 @@ const MAX = 20;
 export function App() {
   const count = useCount();
   const progress = Math.min(count, MAX) / MAX;
+  const [dotsVisible, setDotsVisible] = useState(true);
 
   return (
     <box
@@ -58,7 +64,26 @@ export function App() {
           />
         </box>
 
-        <box style={{ flexDirection: "row", gap: 6, minHeight: 10 }}>
+        <box
+          style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
+        >
+          <text style={{ fontSize: 14, color: theme.muted }}>Dots</text>
+          <Button
+            label={dotsVisible ? "Hide dots" : "Show dots"}
+            testID="button:toggle-dots"
+            onPress={() => setDotsVisible((visible) => !visible)}
+          />
+        </box>
+
+        <box
+          testID="dots"
+          style={{
+            display: dotsVisible ? "flex" : "none",
+            flexDirection: "row",
+            gap: 6,
+            minHeight: 10,
+          }}
+        >
           {Array.from({ length: Math.min(count, MAX) }, (_, i) => (
             <box
               key={i}
@@ -66,6 +91,8 @@ export function App() {
             />
           ))}
         </box>
+
+        <ScrollList />
 
         <box style={{ flexDirection: "row", gap: 12, justifyContent: "flex-end" }}>
           <Button label="Details" onPress={openDetails} />

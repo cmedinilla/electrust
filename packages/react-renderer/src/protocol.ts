@@ -30,7 +30,13 @@ export interface WindowEvent {
 
 export type NodeKind = "box" | "text" | "rawText";
 
-export type EventKind = "click" | "pointerDown" | "pointerUp" | "pointerEnter" | "pointerLeave";
+export type EventKind =
+  | "click"
+  | "pointerDown"
+  | "pointerUp"
+  | "pointerEnter"
+  | "pointerLeave"
+  | "scroll";
 
 /** `100` (logical px), `"50%"` or `"auto"`. */
 export type Dimension = number | `${number}%` | "auto";
@@ -41,8 +47,49 @@ export type Edges = number | { top?: number; right?: number; bottom?: number; le
 /** `#rgb`, `#rrggbb` or `#rrggbbaa`. */
 export type Color = `#${string}`;
 
+/** A grid track size; `{ min, max }` is `minmax()` (`min` cannot be `fr`). */
+export type GridTrack =
+  | number
+  | `${number}%`
+  | `${number}fr`
+  | "auto"
+  | "min-content"
+  | "max-content"
+  | { min: GridTrackSize; max: GridTrack };
+type GridTrackSize = Exclude<GridTrack, `${number}fr` | { min: unknown; max: unknown }>;
+
+/**
+ * A line number (`2`, or `-1` for the last explicit line), meaning the start line, or a
+ * range. Lines are 1-based and never 0; `span` is at least 1.
+ */
+export type GridLine = number | { start?: number; end?: number; span?: number };
+
 export interface Style {
   // Layout (Taffy)
+  /**
+   * `"none"` removes the node and its subtree from layout, paint and hit-testing;
+   * `"grid"` lays a box's children out with the `grid*` properties.
+   */
+  display?: "flex" | "grid" | "none";
+  /**
+   * `"absolute"` takes the node out of its parent's flow and places it against the
+   * parent's padding box with the offsets (the parent is always the containing block,
+   * as in React Native). `"relative"` (default) shifts it from its flow position without
+   * moving its siblings.
+   */
+  position?: "relative" | "absolute";
+  top?: Dimension;
+  right?: Dimension;
+  bottom?: Dimension;
+  left?: Dimension;
+  /** All four offsets, or some of them; `top`/`right`/`bottom`/`left` override it. */
+  inset?: Dimension | { top?: Dimension; right?: Dimension; bottom?: Dimension; left?: Dimension };
+  /**
+   * Integer paint and hit-test order among siblings only (default 0; ties keep tree
+   * order). It never lifts a node above its parent's siblings, and has no effect on
+   * nested `<text>` spans, which are part of their paragraph.
+   */
+  zIndex?: number;
   width?: Dimension;
   height?: Dimension;
   minWidth?: Dimension;
@@ -58,7 +105,21 @@ export interface Style {
     | "space-between"
     | "space-around"
     | "space-evenly";
+  /** Gap on both axes; `rowGap`/`columnGap` override it per axis (flex and grid). */
   gap?: number;
+  rowGap?: number;
+  columnGap?: number;
+  /**
+   * Track lists, built in JS (`Array(3).fill("1fr")` instead of `repeat()`). Hoist
+   * constant arrays out of render: style is compared shallowly, so a new array on every
+   * render resends the node's props.
+   */
+  gridTemplateColumns?: GridTrack[];
+  gridTemplateRows?: GridTrack[];
+  /** Size of implicit rows, cycled; `auto` when unset. */
+  gridAutoRows?: GridTrack[];
+  gridColumn?: GridLine;
+  gridRow?: GridLine;
   padding?: Edges;
   margin?: Edges;
   // Paint (Vello)
@@ -67,8 +128,11 @@ export interface Style {
   borderWidth?: number;
   borderColor?: Color;
   opacity?: number;
-  /** Clips children (and a paragraph's glyphs) to the padding box. `scroll` is not supported yet. */
-  overflow?: "visible" | "hidden";
+  /**
+   * Clips children (and a paragraph's glyphs) to the padding box. `scroll` also moves
+   * the content by a scroll offset owned by the native side (wheel input, `scrollTo`).
+   */
+  overflow?: "visible" | "hidden" | "scroll";
   // Text (shaped by the native text engine)
   color?: Color;
   fontSize?: number;
@@ -100,7 +164,9 @@ export type UiCommand =
   | { op: "appendChild"; parent: NodeId; child: NodeId }
   | { op: "insertBefore"; parent: NodeId; child: NodeId; before: NodeId }
   | { op: "removeChild"; parent: NodeId; child: NodeId }
-  | { op: "setText"; id: NodeId; text: string };
+  | { op: "setText"; id: NodeId; text: string }
+  /** Clamped to the container's range after the next layout; a missing axis keeps its offset. */
+  | { op: "scrollTo"; id: NodeId; x?: number; y?: number };
 
 export type PointerButton = "primary" | "secondary" | "auxiliary";
 
@@ -113,4 +179,7 @@ export interface UiEvent {
   x: number;
   y: number;
   button?: PointerButton;
+  /** The target's new scroll offset, on `scroll` events only. */
+  scrollX?: number;
+  scrollY?: number;
 }

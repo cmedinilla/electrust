@@ -551,3 +551,36 @@ fn clipping_paragraph_draws_its_glyphs_inside_a_clip() {
         "glyph runs sit inside the clip: {draws:?}"
     );
 }
+
+#[test]
+fn hidden_nested_text_drops_its_runs() {
+    let mut tree = SceneTree::with_font_source(FontSource::Empty);
+    apply(
+        &mut tree,
+        r#"[
+        {"op":"createNode","id":1,"kind":"text"},
+        {"op":"createNode","id":2,"kind":"rawText"},
+        {"op":"setText","id":2,"text":"Hello "},
+        {"op":"createNode","id":3,"kind":"text","props":{"style":{"display":"none"}}},
+        {"op":"createNode","id":4,"kind":"rawText"},
+        {"op":"setText","id":4,"text":"cruel "},
+        {"op":"createNode","id":5,"kind":"rawText"},
+        {"op":"setText","id":5,"text":"world"},
+        {"op":"appendChild","parent":3,"child":4},
+        {"op":"appendChild","parent":1,"child":2},
+        {"op":"appendChild","parent":1,"child":3},
+        {"op":"appendChild","parent":1,"child":5},
+        {"op":"appendChild","parent":0,"child":1}
+    ]"#,
+    );
+    tree.compute_layout(VIEWPORT).unwrap();
+    assert_eq!(tree.paragraph(1).unwrap().text(), "Hello world");
+
+    // Showing the span again rebuilds the paragraph with its runs.
+    apply(
+        &mut tree,
+        r#"[{"op":"updateProps","id":3,"props":{"style":{}}}]"#,
+    );
+    tree.compute_layout(VIEWPORT).unwrap();
+    assert_eq!(tree.paragraph(1).unwrap().text(), "Hello cruel world");
+}

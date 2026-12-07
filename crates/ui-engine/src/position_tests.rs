@@ -9,7 +9,7 @@ use vello::peniko::{Color as VColor, Fill};
 
 use crate::SceneTree;
 use crate::layout::LayoutRect;
-use crate::paint_tests::{same_encoding, tree};
+use crate::paint_tests::{node, same_encoding, tree};
 
 fn rect(tree: &SceneTree, id: NodeId) -> LayoutRect {
     tree.layout_rect(id).expect("laid out")
@@ -152,7 +152,7 @@ const BLUE: [u8; 4] = [0, 0, 255, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];
 const SQUARE: Rect = Rect::new(0.0, 0.0, 100.0, 100.0);
 
-fn paint_at_1x(tree: &SceneTree) -> Scene {
+fn paint_at_1x(tree: &mut SceneTree) -> Scene {
     let mut scene = Scene::new();
     tree.paint(&mut scene, 1.0);
     scene
@@ -160,11 +160,11 @@ fn paint_at_1x(tree: &SceneTree) -> Scene {
 
 #[test]
 fn siblings_paint_in_tree_order_without_z_index() {
-    let tree = siblings("", "");
+    let mut tree = siblings("", "");
     let mut expected = Scene::new();
-    fill(&mut expected, RED, SQUARE);
-    fill(&mut expected, BLUE, SQUARE);
-    assert!(same_encoding(&paint_at_1x(&tree), &expected));
+    node(&mut expected, (0.0, 0.0), |s| fill(s, RED, SQUARE));
+    node(&mut expected, (0.0, 0.0), |s| fill(s, BLUE, SQUARE));
+    assert!(same_encoding(&paint_at_1x(&mut tree), &expected));
     assert!(matches!(
         tree.children_in_paint_order(ROOT_NODE_ID),
         Cow::Borrowed(_)
@@ -173,11 +173,11 @@ fn siblings_paint_in_tree_order_without_z_index() {
 
 #[test]
 fn raised_sibling_is_painted_last() {
-    let tree = siblings(r#","zIndex":1"#, "");
+    let mut tree = siblings(r#","zIndex":1"#, "");
     let mut expected = Scene::new();
-    fill(&mut expected, BLUE, SQUARE);
-    fill(&mut expected, RED, SQUARE);
-    assert!(same_encoding(&paint_at_1x(&tree), &expected));
+    node(&mut expected, (0.0, 0.0), |s| fill(s, BLUE, SQUARE));
+    node(&mut expected, (0.0, 0.0), |s| fill(s, RED, SQUARE));
+    assert!(same_encoding(&paint_at_1x(&mut tree), &expected));
     assert_eq!(&*tree.children_in_paint_order(ROOT_NODE_ID), &[2, 1]);
 }
 
@@ -202,7 +202,7 @@ fn equal_z_index_keeps_tree_order_and_negative_goes_first() {
 fn z_index_does_not_escape_the_parent() {
     // P (#1) holds a green child (#3) with zIndex 100; P's later sibling Q (#2, blue)
     // overlaps it and is still drawn over it.
-    let tree = tree(
+    let mut tree = tree(
         r##"[
         {"op":"createNode","id":1,"kind":"box","props":{"style":{"position":"absolute","width":100,"height":100}}},
         {"op":"createNode","id":3,"kind":"box","props":{"style":{"width":100,"height":100,"zIndex":100,"backgroundColor":"#00ff00"},"listeners":["click"]}},
@@ -213,9 +213,9 @@ fn z_index_does_not_escape_the_parent() {
     ]"##,
     );
     let mut expected = Scene::new();
-    fill(&mut expected, GREEN, SQUARE);
-    fill(&mut expected, BLUE, SQUARE);
-    assert!(same_encoding(&paint_at_1x(&tree), &expected));
+    node(&mut expected, (0.0, 0.0), |s| fill(s, GREEN, SQUARE));
+    node(&mut expected, (0.0, 0.0), |s| fill(s, BLUE, SQUARE));
+    assert!(same_encoding(&paint_at_1x(&mut tree), &expected));
     assert_eq!(tree.hit_path(50.0, 50.0), vec![ROOT_NODE_ID, 2]);
 }
 

@@ -420,7 +420,7 @@ fn unknown_family_falls_back_to_generic() {
 
 #[test]
 fn layout_and_paint_without_fonts() {
-    let tree = paragraph_tree(FontSource::Empty, "", r#""padding":4"#, "no fonts here");
+    let mut tree = paragraph_tree(FontSource::Empty, "", r#""padding":4"#, "no fonts here");
     let rect = tree.layout_rect(2).unwrap();
     assert!(rect.height >= 8.0, "{rect:?}");
     let mut scene = Scene::new();
@@ -432,7 +432,7 @@ fn paint_encodes_glyphs() {
     if !fonts_available() {
         return;
     }
-    let tree = text_tree(r##""color":"#112233""##, "Electrust");
+    let mut tree = text_tree(r##""color":"#112233""##, "Electrust");
     let mut scene = Scene::new();
     tree.paint(&mut scene, 1.0);
     // Glyph outlines are resolved at render time, so runs live in the resources.
@@ -481,7 +481,7 @@ fn paragraph_under_translucent_box_draws_full_alpha_glyphs_in_a_layer() {
     if !fonts_available() {
         return;
     }
-    let draws = paint(&span_tree(FontSource::System, r#","opacity":0.5"#, ""));
+    let draws = paint(&mut span_tree(FontSource::System, r#","opacity":0.5"#, ""));
     assert_eq!(draws.first(), Some(&Draw::BeginLayer { alpha: 0.5 }));
     assert_eq!(draws.last(), Some(&Draw::EndLayer));
     let glyph_alphas: Vec<u8> = draws
@@ -500,7 +500,7 @@ fn translucent_inline_span_fades_only_its_glyphs() {
     if !fonts_available() {
         return;
     }
-    let draws = paint(&span_tree(FontSource::System, "", r#""opacity":0.5"#));
+    let draws = paint(&mut span_tree(FontSource::System, "", r#""opacity":0.5"#));
     assert!(
         !draws.iter().any(|d| matches!(d, Draw::BeginLayer { .. })),
         "inline spans never open layers: {draws:?}"
@@ -535,13 +535,13 @@ fn clipping_paragraph_draws_its_glyphs_inside_a_clip() {
         return;
     }
     // A long word overflows the 20px-wide paragraph.
-    let tree = paragraph_tree(
+    let mut tree = paragraph_tree(
         FontSource::System,
         "",
         r#""width":20,"overflow":"hidden""#,
         "Supercalifragilistic",
     );
-    let draws = paint(&tree);
+    let draws = paint(&mut tree);
     assert_eq!(draws.first(), Some(&Draw::BeginClip), "{draws:?}");
     assert_eq!(draws.last(), Some(&Draw::EndLayer), "{draws:?}");
     assert!(

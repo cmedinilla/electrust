@@ -81,6 +81,25 @@ pub struct SceneTree {
     scroll_changes: Vec<ScrollChange>,
     /// Incremented on every change that requires a repaint.
     generation: u64,
+    /// Each painted node's own drawing, encoded in its local coordinates (see `paint`).
+    pub(crate) paint_cache: HashMap<NodeId, CachedPaint>,
+    /// Nodes whose drawing inputs changed since they were last encoded. Every change
+    /// that can alter what a node draws must add a mark here, including changes to
+    /// another node whose style it reads: today that is `color`, which is inherited.
+    /// A new style property read across nodes must mark the nodes that read it.
+    pub(crate) paint_dirty: HashSet<NodeId>,
+    /// Number of fragments encoded so far (for tests and diagnostics).
+    pub(crate) paint_encodes: u64,
+}
+
+/// A node's cached drawing and the layout it was encoded for.
+pub(crate) struct CachedPaint {
+    /// Border-box size.
+    pub(crate) size: (f32, f32),
+    /// A paragraph root's content box, relative to its border box.
+    pub(crate) content: Option<LayoutRect>,
+    /// `None` when the node draws nothing.
+    pub(crate) fragment: Option<vello::Scene>,
 }
 
 impl Default for SceneTree {
@@ -122,6 +141,9 @@ impl SceneTree {
             scroll: HashMap::new(),
             scroll_changes: Vec::new(),
             generation: 0,
+            paint_cache: HashMap::new(),
+            paint_dirty: HashSet::new(),
+            paint_encodes: 0,
         }
     }
 
@@ -210,6 +232,36 @@ impl SceneTree {
         self.text.builds()
     }
 
+    /// Number of node drawings encoded by `paint` so far (for tests and diagnostics).
+    pub fn paint_encodes(&self) -> u64 {
+        self.paint_encodes
+    }
+
+    /// Number of nodes with a cached drawing entry.
+    #[cfg(test)]
+    pub(crate) fn cached_paint_len(&self) -> usize {
+        self.paint_cache.len()
+    }
+
+    /// Marks for re-encoding every node in the subtree of `id` that draws itself, and
+    /// the paragraph root that draws `id` if it is inline.
+    fn mark_paint_subtree(&mut self, id: NodeId) {
+        if let Some(root) = self.paragraph_root_of(id) {
+            self.paint_dirty.insert(root);
+        }
+        let mut stack = vec![id];
+        while let Some(current) = stack.pop() {
+            let Some(node) = self.nodes.get(&current) else {
+                continue;
+            };
+            // Inline nodes are drawn by their paragraph root, marked above or here.
+            if !self.parent_is_text(current) {
+                self.paint_dirty.insert(current);
+            }
+            stack.extend(node.children.iter().copied());
+        }
+    }
+
     /// Applies a whole React commit. Invalid commands are skipped (and reported) so a
     /// single bad mutation cannot take the whole UI down.
     pub fn apply_batch(&mut self, batch: &[UiCommand]) -> Vec<EngineError> {
@@ -236,6 +288,7 @@ impl SceneTree {
                     .get_mut(id)
                     .ok_or(EngineError::UnknownNode(*id))?;
                 let reshape = node.props.style.text_shaping_differs(&props.style);
+                let recolor = node.props.style.color != props.style.color;
                 node.props = props.clone();
                 self.taffy
                     .set_style(node.layout_id, to_taffy(node.kind, &node.props.style))?;
@@ -245,6 +298,13 @@ impl SceneTree {
                 if reshape {
                     self.mark_paragraph_of(*id);
                     self.mark_paragraphs_within(*id);
+                }
+                // An inline span is drawn by its paragraph root.
+                let drawn_by = self.paragraph_root_of(*id).unwrap_or(*id);
+                self.paint_dirty.insert(drawn_by);
+                if recolor {
+                    // Descendants inherit `color` (glyphs, shadows without a color).
+                    self.mark_paint_subtree(*id);
                 }
                 Ok(())
             }
@@ -335,6 +395,8 @@ impl SceneTree {
             .parent
         {
             self.detach(old_parent, child)?;
+            // The moved subtree may inherit a different `color` under its new parent.
+            self.mark_paint_subtree(child);
         }
         let parent_node = self.nodes.get_mut(&parent).expect("checked above");
         let index = match before {
@@ -412,6 +474,8 @@ impl SceneTree {
                 self.dirty_paragraphs.remove(&current);
                 self.scroll.remove(&current);
                 self.scroll_changes.retain(|c| c.id != current);
+                self.paint_cache.remove(&current);
+                self.paint_dirty.remove(&current);
             }
         }
     }
@@ -564,6 +628,7 @@ impl SceneTree {
             }
             let source = self.paragraph_source(root);
             self.text.build(root, source);
+            self.paint_dirty.insert(root);
             self.taffy.mark_dirty(self.nodes[&root].layout_id)?;
         }
         Ok(())

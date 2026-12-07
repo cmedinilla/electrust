@@ -60,7 +60,7 @@ pub fn run(
     settle(tokio, runtime, &mut windows)?;
     println!("== initial render ==\n{}", main(&windows).debug_dump());
     if let Some(offscreen) = &mut offscreen {
-        offscreen.write(main(&windows), "0-initial")?;
+        offscreen.write(main_mut(&mut windows)?, "0-initial")?;
     }
 
     let target = find_by_test_id(main(&windows), "button:Increment")
@@ -74,7 +74,7 @@ pub fn run(
     }
     println!("== after 3 clicks ==\n{}", main(&windows).debug_dump());
     if let Some(offscreen) = &mut offscreen {
-        offscreen.write(main(&windows), "1-after-3-clicks")?;
+        offscreen.write(main_mut(&mut windows)?, "1-after-3-clicks")?;
     }
 
     let tree = main(&windows);
@@ -143,7 +143,7 @@ fn toggle_dots(
         bail!("hiding the dots row did not give its space back ({card_shown} -> {card_hidden})");
     }
     if let Some(offscreen) = offscreen.as_deref_mut() {
-        offscreen.write(main(windows), "2-dots-hidden")?;
+        offscreen.write(main_mut(windows)?, "2-dots-hidden")?;
     }
 
     click(runtime, MAIN_WINDOW_ID, main(windows), toggle)?;
@@ -154,7 +154,7 @@ fn toggle_dots(
         bail!("showing the dots row again did not restore its layout");
     }
     if let Some(offscreen) = offscreen {
-        offscreen.write(main(windows), "3-dots-shown")?;
+        offscreen.write(main_mut(windows)?, "3-dots-shown")?;
     }
     Ok(())
 }
@@ -194,9 +194,10 @@ fn scroll_list(
         bail!("wheel scrolling did not reach the list and its onScroll handler");
     }
     if let Some(offscreen) = offscreen {
-        offscreen.write(tree, "4-list-scrolled")?;
+        offscreen.write(main_mut(windows)?, "4-list-scrolled")?;
     }
 
+    let tree = main(windows);
     let top = find_by_test_id(tree, "button:Top").context("no node with testID=\"button:Top\"")?;
     click(runtime, MAIN_WINDOW_ID, tree, top)?;
     settle(tokio, runtime, windows)?;
@@ -225,6 +226,14 @@ fn text_of(tree: &SceneTree, test_id: &str) -> String {
 
 fn main(windows: &Windows) -> &SceneTree {
     &windows[&MAIN_WINDOW_ID].tree
+}
+
+/// The main window's tree, mutably (painting updates its cache).
+fn main_mut(windows: &mut Windows) -> anyhow::Result<&mut SceneTree> {
+    windows
+        .get_mut(&MAIN_WINDOW_ID)
+        .map(|w| &mut w.tree)
+        .context("the main window is gone")
 }
 
 /// Pumps JS until idle, applies every batch and window request in order, lays out,

@@ -69,7 +69,7 @@ Rules:
    each batch to its window's `SceneTree` and requests a redraw.
 6. On `RedrawRequested`, three steps run in order:
    1. `compute_layout(viewport)`, only if something changed or the viewport changed.
-   2. `paint(scene, scale)`.
+   2. `paint(scene, scale)`: re-encodes only the nodes whose drawing changed (ADR-013) and composes the frame from cached per-node fragments.
    3. `Gpu::render`: Vello renders to an intermediate texture, which is blitted to the swapchain and presented with `queue.present`.
 
 ### 2. Interaction (full loop)
@@ -233,6 +233,26 @@ up. Stops are interpolated in premultiplied sRGB, and an elliptical radial gradi
 circular peniko gradient scaled by its brush transform. The React renderer compares style
 values structurally, so inline shadow or gradient objects do not resend props on every
 render.
+
+**ADR-013: damage tracking with a cached drawing per node.** `SceneTree::paint` takes
+`&mut self` and keeps, per painted node, the fragment of what the node draws itself
+(shadows, backgrounds, border, and a paragraph root's clip and glyphs) in
+`paint_cache`. Fragments are encoded in coordinates local to the node's border box at
+scale 1, and each frame is composed by walking the tree and appending them with
+`Scene::append` under `scale * translate(origin)`. Opacity groups and the clips of boxes
+with children depend on absolute position and the viewport, so they are encoded during
+composition, never cached. Scrolling, layout shifts that keep a node's size, `zIndex`
+changes and DPI changes therefore re-encode nothing. A fragment is re-encoded when the
+node is in `paint_dirty`, has no entry, or its size or paragraph content box changed.
+Marks come from `updateProps` (an inline span marks its paragraph root), a change of
+`color` (the whole subtree, since it is inherited by glyphs and color-less shadows),
+re-shaped paragraphs and moving an attached subtree to a new parent; `destroy_subtree`
+releases entries. **A style property that a node reads from another node must add a
+mark**, as `color` does, or the cache shows stale pixels; the equivalence test in
+`damage_tests.rs`, which compares every step of a scripted session with a full repaint,
+should gain a step for it. Subtrees are not cached as a whole: that would copy each
+encoding once per ancestor, and composition is already a plain memcpy per node.
+`paint_encodes()` counts fragment encodings for tests and diagnostics.
 
 ## Subsystem status
 

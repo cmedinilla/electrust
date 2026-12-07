@@ -44,8 +44,74 @@ export type Dimension = number | `${number}%` | "auto";
 /** A single number for all edges, or per edge. */
 export type Edges = number | { top?: number; right?: number; bottom?: number; left?: number };
 
-/** `#rgb`, `#rrggbb` or `#rrggbbaa`. */
+/** `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`. */
 export type Color = `#${string}`;
+
+/** A number for all four corners, or per corner (missing corners are 0). */
+export type CornerRadii =
+  | number
+  | { topLeft?: number; topRight?: number; bottomRight?: number; bottomLeft?: number };
+
+/** A length in logical px (number or `"<n>px"`) or a percentage. */
+export type LengthPercentage = number | `${number}px` | `${number}%`;
+
+/**
+ * One box shadow; lengths in logical px, `blur` >= 0. Without `color` the node's text
+ * `color` is used. Blurred shadows on boxes with different corner radii use their mean.
+ */
+export interface BoxShadow {
+  offsetX?: number;
+  offsetY?: number;
+  blur?: number;
+  spread?: number;
+  color?: Color;
+  inset?: boolean;
+}
+
+/**
+ * A shadow object, a CSS string (`"0 2px 8px #0003, inset 0 1px #fff"`, hex colors and
+ * px lengths only; `"none"`), or a list of either. The first shadow is on top.
+ */
+export type BoxShadowValue = BoxShadow | string | (BoxShadow | string)[];
+
+/** A color, or a color at a position along the gradient line. */
+export type GradientStop = Color | { color: Color; position?: LengthPercentage };
+
+export type GradientSide = "top" | "right" | "bottom" | "left";
+
+/** `"top"`, `"right"`, `"top right"`, `"right top"`, ... */
+export type GradientDirection =
+  | GradientSide
+  | `${"top" | "bottom"} ${"left" | "right"}`
+  | `${"left" | "right"} ${"top" | "bottom"}`;
+
+/** `angle` (degrees, 0 = up, 90 = right) or `to`, not both; default `to: "bottom"`. */
+export type LinearGradient = {
+  type: "linear";
+  stops: GradientStop[];
+} & ({ angle?: number; to?: never } | { angle?: never; to?: GradientDirection });
+
+export interface RadialGradient {
+  type: "radial";
+  /** Default `"ellipse"`. */
+  shape?: "ellipse" | "circle";
+  /** Default `"farthest-corner"`. */
+  size?: "closest-side" | "closest-corner" | "farthest-side" | "farthest-corner";
+  /** Default `50%` on each axis. */
+  center?: { x?: LengthPercentage; y?: LengthPercentage };
+  stops: GradientStop[];
+}
+
+/**
+ * At least two stops. Laid out in the node's border box. CSS strings accept hex colors,
+ * px/% positions, angles (`deg`, `rad`, `grad`, `turn`), `to <side or corner>`, and for
+ * radial gradients a shape, a size keyword and `at <position>`.
+ */
+export type Gradient =
+  | LinearGradient
+  | RadialGradient
+  | `linear-gradient(${string})`
+  | `radial-gradient(${string})`;
 
 /** A grid track size; `{ min, max }` is `minmax()` (`min` cannot be `fr`). */
 export type GridTrack =
@@ -110,9 +176,7 @@ export interface Style {
   rowGap?: number;
   columnGap?: number;
   /**
-   * Track lists, built in JS (`Array(3).fill("1fr")` instead of `repeat()`). Hoist
-   * constant arrays out of render: style is compared shallowly, so a new array on every
-   * render resends the node's props.
+   * Track lists, built in JS (`Array(3).fill("1fr")` instead of `repeat()`).
    */
   gridTemplateColumns?: GridTrack[];
   gridTemplateRows?: GridTrack[];
@@ -124,9 +188,17 @@ export interface Style {
   margin?: Edges;
   // Paint (Vello)
   backgroundColor?: Color;
-  borderRadius?: number;
+  /** Painted over `backgroundColor`. */
+  backgroundImage?: Gradient | "none";
+  /** Shorthand for the corner radii; the `border*Radius` longhands override it. */
+  borderRadius?: CornerRadii;
+  borderTopLeftRadius?: number;
+  borderTopRightRadius?: number;
+  borderBottomRightRadius?: number;
+  borderBottomLeftRadius?: number;
   borderWidth?: number;
-  borderColor?: Color;
+  borderColor?: Color | Gradient;
+  boxShadow?: BoxShadowValue;
   opacity?: number;
   /**
    * Clips children (and a paragraph's glyphs) to the padding box. `scroll` also moves

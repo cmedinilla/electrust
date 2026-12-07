@@ -95,6 +95,45 @@ test("a style change sends one updateProps with the full wire props", async () =
   await box.unmount();
 });
 
+test("an identical inline shadow object does not cross the bridge", async () => {
+  const box = await mountBox(0, () => ({
+    style: { width: 10, boxShadow: { offsetY: 2, blur: 8 }, gridTemplateColumns: [100, "1fr"] },
+  }));
+
+  expect(await box.update(1)).toEqual([]);
+  await box.unmount();
+});
+
+test("a change nested inside a style value sends updateProps", async () => {
+  const box = await mountBox<Color>("#000", (color) => ({
+    style: { backgroundImage: { type: "linear", stops: ["#fff", color] } },
+  }));
+
+  expect(await box.update("#f00")).toEqual([
+    {
+      op: "updateProps",
+      id: box.id,
+      props: {
+        style: { backgroundImage: { type: "linear", stops: ["#fff", "#f00"] } },
+        listeners: [],
+        testId: "b",
+      },
+    },
+  ]);
+  await box.unmount();
+});
+
+test("a nested array that changes length or becomes an object is a change", async () => {
+  const box = await mountBox<Style["boxShadow"]>([{ blur: 1 }], (boxShadow) => ({
+    style: { boxShadow },
+  }));
+
+  expect(await box.update([{ blur: 1 }, { blur: 2 }])).toHaveLength(1);
+  expect(await box.update({ 0: { blur: 1 }, 1: { blur: 2 } } as never)).toHaveLength(1);
+  expect(await box.update({ blur: 1 })).toHaveLength(1);
+  await box.unmount();
+});
+
 test("a testID change sends updateProps", async () => {
   const box = await mountBox("first", (label) => ({ testID: label }));
 

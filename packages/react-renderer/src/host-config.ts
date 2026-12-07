@@ -102,16 +102,32 @@ export function toWireProps(props: Props): WireProps {
   return wire;
 }
 
-function shallowEqualStyle(a: Props["style"], b: Props["style"]): boolean {
+/**
+ * Structural equality for JSON-like values (primitives, arrays, plain objects). Style
+ * values never hold functions, so an inline `boxShadow={{...}}` or track array that is
+ * the same on every render compares equal and does not resend the props.
+ */
+function valueEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
-  if (!a || !b) return false;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
   const ka = Object.keys(a);
   if (ka.length !== Object.keys(b).length) return false;
-  return ka.every((k) => (a as Record<string, unknown>)[k] === (b as Record<string, unknown>)[k]);
+  return ka.every(
+    (k) =>
+      Object.hasOwn(b, k) &&
+      valueEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]),
+  );
+}
+
+function styleEqual(a: Props["style"], b: Props["style"]): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return valueEqual(a, b);
 }
 
 function propsChanged(prev: Props, next: Props): boolean {
-  if (!shallowEqualStyle(prev.style, next.style) || prev.testID !== next.testID) return true;
+  if (!styleEqual(prev.style, next.style) || prev.testID !== next.testID) return true;
   // Only the *presence* of handlers crosses the bridge.
   return Object.keys(EVENT_PROPS).some(
     (p) => (typeof prev[p] === "function") !== (typeof next[p] === "function"),

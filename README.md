@@ -111,9 +111,33 @@ unmounts (effect cleanups run); closing the main window quits the app.
 `gridTemplateColumns`, `gridTemplateRows`, `gridAutoRows` (arrays of tracks: numbers,
 `"25%"`, `"1fr"`, `"auto"`, `"min-content"`, `"max-content"` or `{ min, max }`),
 `gridColumn`, `gridRow` (a line number or `{ start, end, span }`), `backgroundColor`,
-`borderRadius`, `borderWidth`, `borderColor`, `opacity`, `overflow` (`"visible"`,
-`"hidden"` or `"scroll"`), `color`, `fontSize`, `fontFamily`, `fontWeight`, `fontStyle`,
-`lineHeight`, `letterSpacing`, `textAlign`. Dimensions take numbers (logical px), `"50%"` or `"auto"`. Colors take `#rgb`, `#rrggbb` or `#rrggbbaa`.
+`backgroundImage` (a gradient), `borderRadius` (a number or
+`{ topLeft, topRight, bottomRight, bottomLeft }`), `borderTopLeftRadius`,
+`borderTopRightRadius`, `borderBottomRightRadius`, `borderBottomLeftRadius`,
+`borderWidth`, `borderColor` (a color or a gradient), `boxShadow`, `opacity`, `overflow`
+(`"visible"`, `"hidden"` or `"scroll"`), `color`, `fontSize`, `fontFamily`,
+`fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`. Dimensions take
+numbers (logical px), `"50%"` or `"auto"`. Colors take `#rgb`, `#rgba`, `#rrggbb` or
+`#rrggbbaa`.
+
+Shadows and gradients take an object or a CSS string:
+
+```tsx
+<box
+  style={{
+    borderRadius: { topLeft: 12, topRight: 12 },
+    boxShadow: "0 1px 2px #0002, inset 0 1px #fff", // or { offsetY: 1, blur: 2, color: "#0002" }
+    backgroundImage: "linear-gradient(135deg, #4c6ef5, #15aabf 80%)",
+    // or { type: "radial", shape: "circle", center: { x: "0%", y: 0 }, stops: ["#fff", "#0000"] }
+    borderWidth: 2,
+    borderColor: { type: "linear", to: "right", stops: ["#f00", "#00f"] },
+  }}
+/>
+```
+
+The CSS strings accept hex colors only (no `rgba()` or names), px or unitless lengths,
+percentages, angles in `deg`, `rad`, `grad` or `turn`, and for radial gradients a shape,
+a size keyword and `at <position>`. Gradients are laid out in the node's border box.
 
 There is no DOM: `<div>` and browser APIs fail to compile.
 

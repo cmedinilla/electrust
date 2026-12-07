@@ -114,8 +114,15 @@ React sends a batch of nodes to `ui-engine`.
 - [ ] Accessibility with `accesskit` + `accesskit_winit` (roles, labels, tree derived from the `SceneTree`)
 - [ ] Native APIs via ops: file dialogs, clipboard, menus, tray, notifications
 - [ ] Permission/capability model for ops exposed to JS
+- [ ] Installable as a dependency, like Electron (`pnpm add -D electrust`, then `electrust .`):
+  - [ ] Prebuilt runtime binaries as per-platform npm packages (`@electrust/darwin-arm64`, `@electrust/linux-x64-gnu`, `@electrust/win32-x64-msvc`, ...) pulled in through `optionalDependencies` (esbuild/swc pattern, no `postinstall` download)
+  - [ ] `electrust` package with a `bin` shim that resolves the platform binary and runs the app entry from `package.json` (`main`) or a given path
+  - [ ] Publish `@electrust/react-renderer` (drop `private`) and a `@electrust/vite` preset that encapsulates the single-ES-module build (`NODE_ENV` define, no imports left)
+  - [ ] CLI commands: `electrust dev` (watch build + run), `electrust build`, `electrust package` (binary + bundle into a distributable app)
+  - [ ] Release CI: build the binaries on macOS/Linux/Windows and publish all packages with matching versions
 - [ ] `create-electrust-app` CLI + templates
 - [ ] Signing and notarization (macOS), MSI/MSIX (Windows), AppImage/deb (Linux)
 - [ ] Measure final binary size and memory use against Electron/Tauri (Electron baseline: `bench/`)
+- [ ] Real-world validation: migrate [Pomatez](https://github.com/zidoro/pomatez) (Electron + React + Redux + styled-components) in its own repository, consuming `electrust` from npm as a regular dependency, and log every missing capability as a task
 
 **Exit criterion:** `pnpm dev` reflects TSX changes in the window in under 1 s, and `pnpm release` produces a signed single-file binary.

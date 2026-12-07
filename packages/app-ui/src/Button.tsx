@@ -40,6 +40,9 @@ export function Button({
         padding: { top: 10, bottom: 10, left: 18, right: 18 },
         borderRadius: 8,
         backgroundColor: pressed ? pressedColor : hovered ? hoverColor : color,
+        // A soft top highlight over the flat color; pressed buttons sink in.
+        backgroundImage: "linear-gradient(#ffffff26, #ffffff00)",
+        boxShadow: pressed ? "inset 0 1px 3px #00000040" : "0 1px 2px #1d223033",
         alignItems: "center",
         justifyContent: "center",
         minWidth: 120,

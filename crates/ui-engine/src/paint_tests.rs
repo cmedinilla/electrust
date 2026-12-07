@@ -243,17 +243,17 @@ fn hidden_overflow_lets_a_flex_item_shrink_below_its_content() {
 
 // ---- overflow: hidden ----
 
-fn paint_at_1x(tree: &SceneTree) -> Scene {
+pub(crate) fn paint_at_1x(tree: &SceneTree) -> Scene {
     let mut scene = Scene::new();
     tree.paint(&mut scene, 1.0);
     scene
 }
 
-fn rounded(x0: f64, y0: f64, x1: f64, y1: f64, radius: f64) -> RoundedRect {
+pub(crate) fn rounded(x0: f64, y0: f64, x1: f64, y1: f64, radius: f64) -> RoundedRect {
     RoundedRect::from_rect(Rect::new(x0, y0, x1, y1), radius)
 }
 
-fn fill(scene: &mut Scene, rgba: [u8; 4], shape: &RoundedRect) {
+pub(crate) fn fill(scene: &mut Scene, rgba: [u8; 4], shape: &RoundedRect) {
     let [r, g, b, a] = rgba;
     scene.fill(
         Fill::NonZero,
@@ -264,8 +264,8 @@ fn fill(scene: &mut Scene, rgba: [u8; 4], shape: &RoundedRect) {
     );
 }
 
-const WHITE: [u8; 4] = [255, 255, 255, 255];
-const RED: [u8; 4] = [255, 0, 0, 255];
+pub(crate) const WHITE: [u8; 4] = [255, 255, 255, 255];
+pub(crate) const RED: [u8; 4] = [255, 0, 0, 255];
 
 #[test]
 fn child_larger_than_its_parent_is_clipped_to_the_parent() {

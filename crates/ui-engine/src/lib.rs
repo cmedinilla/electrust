@@ -12,10 +12,12 @@
 //! It knows nothing about V8, windows or event loops.
 
 mod error;
+mod gradient;
 mod hit_test;
 mod layout;
 mod paint;
 mod scene_tree;
+mod shapes;
 mod text;
 
 pub use error::EngineError;
@@ -24,6 +26,8 @@ pub use scene_tree::{Node, SceneTree, ScrollChange};
 
 pub use vello;
 
+#[cfg(test)]
+mod decoration_tests;
 #[cfg(test)]
 mod grid_tests;
 #[cfg(test)]

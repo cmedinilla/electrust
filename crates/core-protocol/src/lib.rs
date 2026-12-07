@@ -14,15 +14,23 @@
 //! The TypeScript mirror of these types lives in
 //! `packages/react-renderer/src/protocol.ts` and **must be kept in sync**.
 
+mod css;
 mod grid;
+mod paint;
 mod style;
 mod window;
 
+pub use css::CssParseError;
 pub use grid::{GridLine, GridLineParseError, GridTrack, GridTrackParseError};
+pub use paint::{
+    BoxShadow, ColorStop, Gradient, HorizontalSide, LengthPercentage, LengthPercentageError,
+    LinearDirection, LinearGradient, Paint, PaintValueError, RadialGradient, RadialShape,
+    RadialSize, VerticalSide,
+};
 pub use style::{
-    AlignItems, Color, ColorParseError, Dimension, DimensionParseError, Display, Edges,
-    FlexDirection, FontStyle, FontWeight, FontWeightParseError, Inset, JustifyContent, LineHeight,
-    LineHeightParseError, Overflow, Position, Style, TextAlign,
+    AlignItems, Color, ColorParseError, CornerRadii, Dimension, DimensionParseError, Display,
+    Edges, FlexDirection, FontStyle, FontWeight, FontWeightParseError, Inset, JustifyContent,
+    LineHeight, LineHeightParseError, Overflow, Position, Style, TextAlign,
 };
 pub use window::{
     MAIN_WINDOW_ID, WindowEvent, WindowEventKind, WindowId, WindowOptions, WindowSizeError,
@@ -182,6 +190,51 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn ignores_unknown_style_properties() {
+        let style: Style =
+            serde_json::from_str(r##"{"textShadow":"0 1px #000","width":10}"##).unwrap();
+        assert_eq!(style.width, Some(Dimension::Points(10.0)));
+    }
+
+    #[test]
+    fn deserializes_radii_shadows_and_gradients_from_js_shape() {
+        let json = r##"[
+            { "op": "updateProps", "id": 1,
+              "props": { "style": {
+                  "borderRadius": { "topLeft": 12, "topRight": 12 },
+                  "borderBottomLeftRadius": 4,
+                  "boxShadow": [{ "offsetY": 2, "blur": 8, "color": "#0003" }, "inset 0 1px #fff"],
+                  "backgroundImage": { "type": "radial", "shape": "circle", "stops": ["#fff", "#000"] },
+                  "borderWidth": 1,
+                  "borderColor": "linear-gradient(to right, #f00, #00f)" },
+                "listeners": [] } }
+        ]"##;
+        let batch: UiBatch = serde_json::from_str(json).expect("valid batch");
+        let UiCommand::UpdateProps { props, .. } = &batch[0] else {
+            panic!("unexpected {:?}", batch[0]);
+        };
+        let style = &props.style;
+        assert_eq!(
+            style.corner_radii(),
+            CornerRadii {
+                top_left: 12.0,
+                top_right: 12.0,
+                bottom_right: 0.0,
+                bottom_left: 4.0
+            }
+        );
+        let shadows = style.box_shadow.as_deref().unwrap_or_default();
+        assert_eq!(shadows.len(), 2);
+        assert!(shadows[1].inset);
+        assert!(matches!(style.background_image, Some(Gradient::Radial(_))));
+        assert!(matches!(style.border_color, Some(Paint::Gradient(_))));
+
+        // An invalid value rejects the whole batch, like any other bad style value.
+        let bad = json.replace("inset 0 1px #fff", "inset 0 1em #fff");
+        assert!(serde_json::from_str::<UiBatch>(&bad).is_err());
     }
 
     #[test]

@@ -4,7 +4,7 @@ import { Button } from "./Button.tsx";
 import { openDetails } from "./Details.tsx";
 import { ScrollList } from "./ScrollList.tsx";
 import { setCount, useCount } from "./store.ts";
-import { theme } from "./theme.ts";
+import { cardShadow, theme } from "./theme.ts";
 
 const MAX = 20;
 
@@ -44,6 +44,7 @@ export function App() {
           backgroundColor: theme.surface,
           borderWidth: 1,
           borderColor: theme.border,
+          boxShadow: cardShadow,
         }}
       >
         <text style={{ fontSize: 22, color: theme.text }}>Electrust counter</text>
@@ -58,8 +59,10 @@ export function App() {
             style={{
               width: `${progress * 100}%`,
               height: "100%",
-              borderRadius: 6,
+              // Square on the right until the bar is full, so it reads as "in progress".
+              borderRadius: progress < 1 ? { topLeft: 6, bottomLeft: 6 } : 6,
               backgroundColor: theme.accent,
+              backgroundImage: `linear-gradient(to right, ${theme.accent}, ${theme.accentEnd})`,
             }}
           />
         </box>

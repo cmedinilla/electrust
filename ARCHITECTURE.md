@@ -211,6 +211,29 @@ the intersection of the padding boxes of clipping ancestors (`clips_content`:
 outside it. Clip tests use rectangles, not rounded corners. The cost is O(n) per hit
 test instead of O(depth); per-subtree bounds can restore pruning if profiling asks for it.
 
+**ADR-012: box decorations: radii, shadows and gradients.** `boxShadow`, gradients
+(`backgroundImage`, and `borderColor` as a gradient) accept either an object or a CSS
+string. Strings are parsed in `core-protocol/src/css.rs`, a hand-written parser for exactly
+these grammars (hex colors, px lengths, percentages, angles, gradient keywords), so
+`ui-engine` only ever sees typed values and a bad string fails the batch like any other bad
+value. Serialization always emits the object form. Per-corner radii (`borderRadius` as a
+number or object, plus `border*Radius` longhands) are fitted as CSS does in
+`ui-engine/src/shapes.rs`: when adjacent corners overflow a side, all radii shrink by one
+factor. Kurbo's own per-corner clamp would not keep their proportions. `paint.rs` draws
+each node as outer shadows, `backgroundColor`, `backgroundImage`, inset shadows, border,
+then content. Outer shadows sit in a clip layer that excludes the border box (even-odd), so
+translucent backgrounds do not show them; inset shadows sit in a clip layer of the padding
+box and use Vello's inverted blurred rounded rect. Blur is Vello's analytic gaussian with
+a standard deviation of half the CSS blur. It takes one radius, so a blurred shadow on a
+box with different corners uses their mean; `blur: 0` shadows use the exact shape. A
+translucent clipping node with outer shadows uses a viewport-sized group so the shadows
+survive. Gradients (`ui-engine/src/gradient.rs`) are laid out in the border box, not the
+padding box as CSS `background-origin` would, so background and border gradients line
+up. Stops are interpolated in premultiplied sRGB, and an elliptical radial gradient is a
+circular peniko gradient scaled by its brush transform. The React renderer compares style
+values structurally, so inline shadow or gradient objects do not resend props on every
+render.
+
 ## Subsystem status
 
 | Subsystem | Status |
@@ -218,7 +241,7 @@ test instead of O(depth); per-subtree bounds can restore pruning if profiling as
 | Protocol + wire format tests | ✅ |
 | deno_core extension, timers, console, event bridge | ✅ (round-trip test) |
 | SceneTree + Taffy + hit-testing | ✅ (unit tests) |
-| Painting rounded rectangles, borders, group opacity and `overflow: hidden` clipping (Vello layers) | ✅ basic |
+| Painting per-corner rounded rectangles, borders, box shadows, linear and radial gradients, group opacity and `overflow: hidden` clipping (Vello layers) | ✅ basic |
 | Scroll containers: wheel/trackpad input, `onScroll`, `scrollTo` | ✅ basic, no scrollbars or momentum yet |
 | Text: parley shaping, inline spans, wrapping, alignment, glyphs via `draw_glyphs` | ✅ system fonts only, no bundled fonts or selection yet |
 | click / pointer down/up / enter/leave / scroll events | ✅ basic, no bubbling |

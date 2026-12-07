@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::grid::{GridLine, GridTrack};
+use crate::paint::{self, BoxShadow, Gradient, Paint};
 
 /// A length: `100` (logical px), `"50%"`, or `"auto"`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -34,23 +35,29 @@ impl TryFrom<DimensionRepr> for Dimension {
     fn try_from(value: DimensionRepr) -> Result<Self, Self::Error> {
         match value {
             DimensionRepr::Number(n) => Ok(Dimension::Points(n)),
-            DimensionRepr::Text(s) => {
-                let t = s.trim();
-                if t == "auto" {
-                    Ok(Dimension::Auto)
-                } else if let Some(pct) = t.strip_suffix('%') {
-                    pct.trim()
-                        .parse::<f32>()
-                        .map(|p| Dimension::Percent(p / 100.0))
-                        .map_err(|_| DimensionParseError(s))
-                } else {
-                    t.strip_suffix("px")
-                        .unwrap_or(t)
-                        .parse::<f32>()
-                        .map(Dimension::Points)
-                        .map_err(|_| DimensionParseError(s))
-                }
-            }
+            DimensionRepr::Text(s) => Dimension::try_from_text(&s),
+        }
+    }
+}
+
+impl Dimension {
+    /// Parses the string form: `"<n>"`, `"<n>px"`, `"<n>%"` or `"auto"`.
+    pub(crate) fn try_from_text(s: &str) -> Result<Self, DimensionParseError> {
+        let err = || DimensionParseError(s.to_owned());
+        let t = s.trim();
+        if t == "auto" {
+            Ok(Dimension::Auto)
+        } else if let Some(pct) = t.strip_suffix('%') {
+            pct.trim()
+                .parse::<f32>()
+                .map(|p| Dimension::Percent(p / 100.0))
+                .map_err(|_| err())
+        } else {
+            t.strip_suffix("px")
+                .unwrap_or(t)
+                .parse::<f32>()
+                .map(Dimension::Points)
+                .map_err(|_| err())
         }
     }
 }
@@ -183,6 +190,86 @@ impl From<InsetRepr> for Inset {
     }
 }
 
+/// Corner radii in logical px. Accepts a single number (all corners) or
+/// `{ topLeft, topRight, bottomRight, bottomLeft }` (missing corners default to 0), and
+/// serializes as a number when the four corners are equal.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(from = "CornerRadiiRepr", into = "CornerRadiiRepr")]
+pub struct CornerRadii {
+    pub top_left: f32,
+    pub top_right: f32,
+    pub bottom_right: f32,
+    pub bottom_left: f32,
+}
+
+impl CornerRadii {
+    pub const fn all(r: f32) -> Self {
+        Self {
+            top_left: r,
+            top_right: r,
+            bottom_right: r,
+            bottom_left: r,
+        }
+    }
+
+    pub fn is_uniform(&self) -> bool {
+        self.top_left == self.top_right
+            && self.top_left == self.bottom_right
+            && self.top_left == self.bottom_left
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum CornerRadiiRepr {
+    All(f32),
+    #[serde(rename_all = "camelCase")]
+    Each {
+        #[serde(default)]
+        top_left: f32,
+        #[serde(default)]
+        top_right: f32,
+        #[serde(default)]
+        bottom_right: f32,
+        #[serde(default)]
+        bottom_left: f32,
+    },
+}
+
+impl From<CornerRadiiRepr> for CornerRadii {
+    fn from(value: CornerRadiiRepr) -> Self {
+        match value {
+            CornerRadiiRepr::All(r) => CornerRadii::all(r),
+            CornerRadiiRepr::Each {
+                top_left,
+                top_right,
+                bottom_right,
+                bottom_left,
+            } => CornerRadii {
+                top_left,
+                top_right,
+                bottom_right,
+                bottom_left,
+            },
+        }
+    }
+}
+
+impl From<CornerRadii> for CornerRadiiRepr {
+    fn from(r: CornerRadii) -> Self {
+        if r.is_uniform() {
+            CornerRadiiRepr::All(r.top_left)
+        } else {
+            CornerRadiiRepr::Each {
+                top_left: r.top_left,
+                top_right: r.top_right,
+                bottom_right: r.bottom_right,
+                bottom_left: r.bottom_left,
+            }
+        }
+    }
+}
+
 /// sRGB color with straight alpha. Wire format: `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -212,14 +299,18 @@ impl Color {
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
-#[error("invalid color {0:?}: expected #rgb, #rrggbb or #rrggbbaa")]
+#[error("invalid color {0:?}: expected #rgb, #rgba, #rrggbb or #rrggbbaa")]
 pub struct ColorParseError(String);
 
-impl TryFrom<String> for Color {
-    type Error = ColorParseError;
-    fn try_from(s: String) -> Result<Self, Self::Error> {
-        let err = || ColorParseError(s.clone());
+impl Color {
+    /// Parses `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`.
+    pub fn parse(s: &str) -> Result<Self, ColorParseError> {
+        let err = || ColorParseError(s.to_owned());
         let hex = s.trim().strip_prefix('#').ok_or_else(err)?;
+        // Byte slicing below would panic inside a multi-byte character.
+        if !hex.is_ascii() {
+            return Err(err());
+        }
         let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| err());
         let nibble = |i: usize| {
             u8::from_str_radix(&hex[i..i + 1], 16)
@@ -228,10 +319,18 @@ impl TryFrom<String> for Color {
         };
         match hex.len() {
             3 => Ok(Color::rgb(nibble(0)?, nibble(1)?, nibble(2)?)),
+            4 => Ok(Color::rgba(nibble(0)?, nibble(1)?, nibble(2)?, nibble(3)?)),
             6 => Ok(Color::rgb(byte(0)?, byte(2)?, byte(4)?)),
             8 => Ok(Color::rgba(byte(0)?, byte(2)?, byte(4)?, byte(6)?)),
             _ => Err(err()),
         }
+    }
+}
+
+impl TryFrom<String> for Color {
+    type Error = ColorParseError;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Color::parse(&s)
     }
 }
 
@@ -343,12 +442,35 @@ pub struct Style {
     // ---- Paint (→ Vello) ----
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<Color>,
+    /// A gradient painted over `backgroundColor`; `"none"` decodes to `None`.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "paint::deserialize_background_image"
+    )]
+    pub background_image: Option<Gradient>,
+    /// Shorthand for the four corner radii; the `border*Radius` longhands override it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub border_radius: Option<f32>,
+    pub border_radius: Option<CornerRadii>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_top_left_radius: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_top_right_radius: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_bottom_right_radius: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_bottom_left_radius: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_width: Option<f32>,
+    /// A color or a gradient.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub border_color: Option<Color>,
+    pub border_color: Option<Paint>,
+    /// Shadows in CSS order (the first is on top). `"none"` decodes to an empty list.
+    /// A blurred shadow on a box whose corners differ uses their mean radius.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "paint::deserialize_box_shadows"
+    )]
+    pub box_shadow: Option<Vec<BoxShadow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f32>,
     /// Whether children (and a paragraph's glyphs) are clipped to the padding box.
@@ -387,6 +509,18 @@ impl Style {
             right: self.right.or(inset.right),
             bottom: self.bottom.or(inset.bottom),
             left: self.left.or(inset.left),
+        }
+    }
+
+    /// The corner radii that apply: each longhand, else the `borderRadius` shorthand
+    /// (0 when neither is set). Not yet fitted to the box.
+    pub fn corner_radii(&self) -> CornerRadii {
+        let base = self.border_radius.unwrap_or_default();
+        CornerRadii {
+            top_left: self.border_top_left_radius.unwrap_or(base.top_left),
+            top_right: self.border_top_right_radius.unwrap_or(base.top_right),
+            bottom_right: self.border_bottom_right_radius.unwrap_or(base.bottom_right),
+            bottom_left: self.border_bottom_left_radius.unwrap_or(base.bottom_left),
         }
     }
 
@@ -723,6 +857,69 @@ mod tests {
                 ..GridLine::default()
             })
         );
+    }
+
+    #[test]
+    fn corner_radius_values() {
+        let uniform = style(r#"{"borderRadius":8}"#).unwrap();
+        assert_eq!(uniform.corner_radii(), CornerRadii::all(8.0));
+        assert_eq!(
+            serde_json::to_string(&uniform).unwrap(),
+            r#"{"borderRadius":8.0}"#
+        );
+
+        let top = style(r#"{"borderRadius":{"topLeft":12,"topRight":12}}"#).unwrap();
+        assert_eq!(
+            top.corner_radii(),
+            CornerRadii {
+                top_left: 12.0,
+                top_right: 12.0,
+                bottom_right: 0.0,
+                bottom_left: 0.0
+            }
+        );
+        let json = serde_json::to_string(&top).unwrap();
+        assert_eq!(
+            json,
+            r#"{"borderRadius":{"topLeft":12.0,"topRight":12.0,"bottomRight":0.0,"bottomLeft":0.0}}"#
+        );
+        assert_eq!(style(&json).unwrap(), top);
+
+        let overridden = style(r#"{"borderRadius":8,"borderBottomLeftRadius":0}"#).unwrap();
+        assert_eq!(
+            overridden.corner_radii(),
+            CornerRadii {
+                bottom_left: 0.0,
+                ..CornerRadii::all(8.0)
+            }
+        );
+        assert_eq!(Style::default().corner_radii(), CornerRadii::all(0.0));
+        assert!(style(r#"{"borderRadius":"8px"}"#).is_err());
+    }
+
+    #[test]
+    fn color_forms() {
+        assert_eq!(
+            style(r##"{"backgroundColor":"#f00"}"##)
+                .unwrap()
+                .background_color,
+            Some(Color::rgb(255, 0, 0))
+        );
+        assert_eq!(
+            style(r##"{"backgroundColor":"#0003"}"##)
+                .unwrap()
+                .background_color,
+            Some(Color::rgba(0, 0, 0, 51))
+        );
+        assert_eq!(
+            style(r##"{"backgroundColor":"#11223344"}"##)
+                .unwrap()
+                .background_color,
+            Some(Color::rgba(0x11, 0x22, 0x33, 0x44))
+        );
+        assert!(style(r#"{"backgroundColor":"red"}"#).is_err());
+        assert!(style(r##"{"backgroundColor":"#12345"}"##).is_err());
+        assert!(style(r##"{"backgroundColor":"#aé"}"##).is_err());
     }
 
     #[test]

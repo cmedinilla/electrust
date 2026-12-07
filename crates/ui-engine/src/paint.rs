@@ -1,16 +1,123 @@
 //! Encodes the laid-out scene tree into a Vello scene (CPU-side only).
 
-use core_protocol::{Color, NodeId, NodeKind, ROOT_NODE_ID};
+use core_protocol::{BoxShadow, Color, NodeId, NodeKind, Paint, ROOT_NODE_ID};
 use parley::PositionedLayoutItem;
-use vello::kurbo::{Affine, Diagonal2, Rect, RoundedRect, Stroke};
+use vello::kurbo::{Affine, BezPath, Diagonal2, Rect, RoundedRect, Shape, Stroke, Vec2};
 use vello::peniko::{Color as VColor, Fill, Mix};
 use vello::{FontEmbolden, Glyph, Scene};
 
+use crate::gradient::{GradientBrush, gradient_brush};
 use crate::layout::clips_content;
+use crate::shapes::{fit_radii, shrink, single_radius, spread_radii};
 use crate::{Node, SceneTree};
 
 /// Outline expansion for synthetic bold, as a fraction of the font size.
 const SYNTHETIC_BOLD_EM: f64 = 0.02;
+
+/// Tolerance for flattening rounded rects into the even-odd shadow paths, in logical px.
+const PATH_TOLERANCE: f64 = 0.1;
+
+/// How far past its rect a blurred shape is visible: Vello cuts the gaussian at 2.5
+/// standard deviations, and the standard deviation is half the CSS blur.
+fn blur_reach(blur: f32) -> f64 {
+    blur.max(0.0) as f64 * 1.25
+}
+
+fn offset(shadow: &BoxShadow) -> Vec2 {
+    Vec2::new(shadow.offset_x as f64, shadow.offset_y as f64)
+}
+
+/// `outer` with `hole` cut out (even-odd).
+fn ring(outer: &impl Shape, hole: &impl Shape) -> BezPath {
+    let mut path = outer.to_path(PATH_TOLERANCE);
+    path.extend(hole.path_elements(PATH_TOLERANCE));
+    path
+}
+
+/// Draws the outer shadows of the border box `shape`, bottom one first, only outside it.
+fn paint_outer_shadows(
+    scene: &mut Scene,
+    transform: Affine,
+    shape: &RoundedRect,
+    shadows: &[BoxShadow],
+    current_color: Color,
+) {
+    let rect = shape.rect();
+    let reach = shadows
+        .iter()
+        .filter(|s| !s.inset)
+        .map(|s| {
+            blur_reach(s.blur) + s.spread.max(0.0) as f64 + offset(s).x.abs().max(offset(s).y.abs())
+        })
+        .fold(0.0, f64::max)
+        + 1.0;
+    // Everything around the box within the shadows' reach, minus the box itself.
+    let outside = ring(&rect.inflate(reach, reach), shape);
+    scene.push_clip_layer(Fill::EvenOdd, transform, &outside);
+    // CSS lists the top shadow first.
+    for shadow in shadows.iter().rev().filter(|s| !s.inset) {
+        let color = to_vello(shadow.color.unwrap_or(current_color), 1.0);
+        let spread = shadow.spread as f64;
+        let r = rect.inflate(spread, spread) + offset(shadow);
+        if !(r.width() > 0.0 && r.height() > 0.0) {
+            // A negative spread larger than the box leaves no shadow.
+            continue;
+        }
+        let radii = spread_radii(shape.radii(), spread);
+        if shadow.blur > 0.0 {
+            let std_dev = shadow.blur as f64 / 2.0;
+            scene.draw_blurred_rounded_rect(transform, r, color, single_radius(radii), std_dev);
+        } else {
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                color,
+                None,
+                &RoundedRect::from_rect(r, radii),
+            );
+        }
+    }
+    scene.pop_layer();
+}
+
+/// Draws the inset shadows inside the padding box `padding`, bottom one first.
+fn paint_inset_shadows(
+    scene: &mut Scene,
+    transform: Affine,
+    padding: &RoundedRect,
+    shadows: &[BoxShadow],
+    current_color: Color,
+) {
+    let rect = padding.rect();
+    scene.push_clip_layer(Fill::NonZero, transform, padding);
+    for shadow in shadows.iter().rev().filter(|s| s.inset) {
+        let color = to_vello(shadow.color.unwrap_or(current_color), 1.0);
+        let spread = shadow.spread as f64;
+        // The lit area: the padding box moved by the offset and shrunk by the spread.
+        let hole = rect.inflate(-spread, -spread) + offset(shadow);
+        if !(hole.width() > 0.0 && hole.height() > 0.0) {
+            scene.fill(Fill::NonZero, transform, color, None, &rect);
+            continue;
+        }
+        let radii = shrink(padding.radii(), spread);
+        if shadow.blur > 0.0 {
+            let std_dev = shadow.blur as f64 / 2.0;
+            scene.draw_blurred_rounded_rect_in(
+                &rect,
+                transform,
+                hole,
+                color,
+                single_radius(radii),
+                std_dev,
+                true,
+            );
+        } else {
+            let path = ring(&rect, &RoundedRect::from_rect(hole, radii));
+            scene.fill(Fill::EvenOdd, transform, color, None, &path);
+        }
+    }
+    scene.pop_layer();
+}
 
 fn to_vello(c: Color, opacity: f32) -> VColor {
     let a = (c.a as f32 * opacity.clamp(0.0, 1.0)).round() as u8;
@@ -36,9 +143,13 @@ impl SceneTree {
     /// in physical px. A laid-out node with 0 < opacity < 1 paints its subtree into a
     /// Vello layer blended once with that opacity (group opacity, as in CSS); opacity 0
     /// skips the subtree. Inline spans are faded through their glyph color instead.
-    /// A node with `overflow: hidden` or `scroll` draws its background and border, then
-    /// clips its children (or its glyphs) to its rounded padding box with a Vello clip
-    /// layer.
+    ///
+    /// Each node paints, bottom to top: its outer shadows (clipped to outside its border
+    /// box), `backgroundColor`, `backgroundImage`, its inset shadows (clipped to its
+    /// padding box), its border, then its children or glyphs. Every shape uses the
+    /// node's corner radii fitted to its rect as CSS does. A node with `overflow: hidden`
+    /// or `scroll` clips its children (or its glyphs) to its rounded padding box with a
+    /// Vello clip layer, opened after its own decorations so it never cuts them.
     pub fn paint(&self, scene: &mut Scene, scale: f64) {
         let transform = Affine::scale(scale);
         // Opacity must not clip overflowing children, so groups of nodes that do not clip
@@ -82,24 +193,25 @@ impl SceneTree {
                 (r.x + r.width) as f64,
                 (r.y + r.height) as f64,
             );
-            let radius = style.border_radius.unwrap_or(0.0) as f64;
-            let shape = RoundedRect::from_rect(rect, radius);
+            let radii = fit_radii(rect, style.corner_radii());
+            let shape = RoundedRect::from_rect(rect, radii);
             let border = style.border_width.filter(|w| *w > 0.0).unwrap_or(0.0) as f64;
-            // The padding box (inside the border) with the inner radius, as in CSS. `None`
-            // when the border leaves no room, so the content is fully clipped.
-            let clip = if clips {
-                let inner = rect.inset(-border);
-                (inner.width() > 0.0 && inner.height() > 0.0)
-                    .then(|| RoundedRect::from_rect(inner, (radius - border).max(0.0)))
-            } else {
-                None
-            };
+            // The padding box (inside the border) with the inner radii, as in CSS.
+            let padding_box = rect.inset(-border);
+            let padding_radii = shrink(radii, border);
+            let padding_visible = padding_box.width() > 0.0 && padding_box.height() > 0.0;
+            // `None` when the border leaves no room, so the content is fully clipped.
+            let clip = (clips && padding_visible)
+                .then(|| RoundedRect::from_rect(padding_box, padding_radii));
             let content_visible = !clips || clip.is_some();
+            let shadows = style.box_shadow.as_deref().unwrap_or_default();
+            let has_outer_shadow = has_size && shadows.iter().any(|s| !s.inset);
 
             if opacity < 1.0 {
-                // A clipping node shows nothing outside its border box, so its group can
-                // be that tight; otherwise overflowing children need the whole viewport.
-                let pushed = if clips {
+                // A clipping node shows nothing outside its border box, except its outer
+                // shadows, so its group can be that tight; otherwise overflowing children
+                // and shadows need the whole viewport.
+                let pushed = if clips && !has_outer_shadow {
                     scene.push_layer(Fill::NonZero, Mix::Normal, opacity, transform, &shape);
                     true
                 } else if let Some(viewport) = viewport {
@@ -125,23 +237,45 @@ impl SceneTree {
             }
 
             if has_size {
+                let current_color = || self.resolved_color(id);
+                if has_outer_shadow {
+                    paint_outer_shadows(scene, transform, &shape, shadows, current_color());
+                }
                 if let Some(bg) = style.background_color {
                     scene.fill(Fill::NonZero, transform, to_vello(bg, 1.0), None, &shape);
                 }
-                if let Some(bc) = style.border_color
+                if let Some(image) = &style.background_image {
+                    let GradientBrush {
+                        brush,
+                        transform: bt,
+                    } = gradient_brush(image, rect);
+                    scene.fill(Fill::NonZero, transform, &brush, bt, &shape);
+                }
+                if padding_visible && shadows.iter().any(|s| s.inset) {
+                    let padding = RoundedRect::from_rect(padding_box, padding_radii);
+                    paint_inset_shadows(scene, transform, &padding, shadows, current_color());
+                }
+                if let Some(paint) = &style.border_color
                     && border > 0.0
                 {
                     // Stroke is centered on the path: inset by half the width so the
                     // border stays inside the border box like CSS.
                     let half = border / 2.0;
-                    let inner = RoundedRect::from_rect(rect.inset(-half), (radius - half).max(0.0));
-                    scene.stroke(
-                        &Stroke::new(border),
-                        transform,
-                        to_vello(bc, 1.0),
-                        None,
-                        &inner,
-                    );
+                    let path = RoundedRect::from_rect(rect.inset(-half), shrink(radii, half));
+                    let stroke = Stroke::new(border);
+                    match paint {
+                        Paint::Color(c) => {
+                            scene.stroke(&stroke, transform, to_vello(*c, 1.0), None, &path);
+                        }
+                        Paint::Gradient(g) => {
+                            // Laid out in the border box, like `backgroundImage`.
+                            let GradientBrush {
+                                brush,
+                                transform: bt,
+                            } = gradient_brush(g, rect);
+                            scene.stroke(&stroke, transform, &brush, bt, &path);
+                        }
+                    }
                 }
             }
             // After the node's own background and border, which the clip must not cut.

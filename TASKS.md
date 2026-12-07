@@ -50,7 +50,7 @@ React sends a batch of nodes to `ui-engine`.
 - [x] CSS Grid (`display: grid`, `gridTemplateColumns`, ...) in the protocol
 - [x] `position: absolute`, `inset`, `zIndex` (paint order ≠ tree order)
 - [x] `display: none` (and use it in `hideInstance` instead of opacity 0)
-- [ ] Per-corner radii, shadows (`boxShadow` with Vello blur), gradients
+- [x] Per-corner radii, shadows (`boxShadow` with Vello blur), gradients
 - [ ] Damage tracking: re-encode only dirty subtrees (a `Scene` per node + `append`)
 - [ ] Benchmarks (`criterion`): `apply_batch` + layout of 10k nodes
 - [ ] Cut GPU memory: Vello/wgpu buffers are ~173 MB of the demo's ~218 MB footprint on macOS (`python3 bench/measure.py`)

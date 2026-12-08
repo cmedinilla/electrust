@@ -6,7 +6,7 @@ use vello::kurbo::{Affine, Rect, RoundedRect};
 use vello::peniko::{Color as VColor, Fill};
 
 use crate::layout::Viewport;
-use crate::paint_tests::{same_encoding, tree};
+use crate::paint_tests::{node, same_encoding, tree};
 use crate::{EngineError, SceneTree, ScrollChange};
 
 const VIEWPORT: Viewport = Viewport {
@@ -280,14 +280,17 @@ fn scrolled_list_draws_its_rows_shifted_inside_its_clip() {
         &RoundedRect::from_rect(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0),
     );
     for row in 0..10 {
+        // Each row's fragment is the same; only where it is appended moves.
         let y = f64::from(row) * 50.0 - 150.0;
-        expected.fill(
-            Fill::NonZero,
-            Affine::IDENTITY,
-            VColor::from_rgba8(255, 0, 0, 255),
-            None,
-            &RoundedRect::from_rect(Rect::new(0.0, y, 100.0, y + 50.0), 0.0),
-        );
+        node(&mut expected, (0.0, y), |s| {
+            s.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                VColor::from_rgba8(255, 0, 0, 255),
+                None,
+                &RoundedRect::from_rect(Rect::new(0.0, 0.0, 100.0, 50.0), 0.0),
+            );
+        });
     }
     expected.pop_layer();
     // Only rows 3 to 5 overlap the clip (content y 150..250).

@@ -1,13 +1,16 @@
 //! Encodes the laid-out scene tree into a Vello scene (CPU-side only).
 
-use core_protocol::{BoxShadow, Color, NodeId, NodeKind, Paint, ROOT_NODE_ID};
+use core_protocol::{BoxShadow, Color, NodeId, NodeKind, Paint, ROOT_NODE_ID, Style};
 use parley::PositionedLayoutItem;
-use vello::kurbo::{Affine, BezPath, Diagonal2, Rect, RoundedRect, Shape, Stroke, Vec2};
+use vello::kurbo::{
+    Affine, BezPath, Diagonal2, Rect, RoundedRect, RoundedRectRadii, Shape, Stroke, Vec2,
+};
 use vello::peniko::{Color as VColor, Fill, Mix};
 use vello::{FontEmbolden, Glyph, Scene};
 
 use crate::gradient::{GradientBrush, gradient_brush};
-use crate::layout::clips_content;
+use crate::layout::{LayoutRect, clips_content};
+use crate::scene_tree::CachedPaint;
 use crate::shapes::{fit_radii, shrink, single_radius, spread_radii};
 use crate::{Node, SceneTree};
 
@@ -136,6 +139,42 @@ enum Visit {
     PopLayer,
 }
 
+/// The geometry a node needs for drawing, either in window coordinates (layers opened
+/// during composition) or in its own local coordinates (its cached fragment).
+struct Boxes {
+    rect: Rect,
+    shape: RoundedRect,
+    border: f64,
+    padding_box: Rect,
+    padding_radii: RoundedRectRadii,
+    /// The rounded padding box, when the node clips and the border leaves room.
+    clip: Option<RoundedRect>,
+}
+
+impl Boxes {
+    fn new(rect: Rect, style: &Style) -> Self {
+        let radii = fit_radii(rect, style.corner_radii());
+        let border = style.border_width.filter(|w| *w > 0.0).unwrap_or(0.0) as f64;
+        // The padding box (inside the border) with the inner radii, as in CSS.
+        let padding_box = rect.inset(-border);
+        let padding_radii = shrink(radii, border);
+        let clip = (clips_content(style) && is_visible(padding_box))
+            .then(|| RoundedRect::from_rect(padding_box, padding_radii));
+        Boxes {
+            rect,
+            shape: RoundedRect::from_rect(rect, radii),
+            border,
+            padding_box,
+            padding_radii,
+            clip,
+        }
+    }
+}
+
+fn is_visible(rect: Rect) -> bool {
+    rect.width() > 0.0 && rect.height() > 0.0
+}
+
 impl SceneTree {
     /// Appends draw commands for the whole tree to `scene`.
     ///
@@ -150,7 +189,12 @@ impl SceneTree {
     /// node's corner radii fitted to its rect as CSS does. A node with `overflow: hidden`
     /// or `scroll` clips its children (or its glyphs) to its rounded padding box with a
     /// Vello clip layer, opened after its own decorations so it never cuts them.
-    pub fn paint(&self, scene: &mut Scene, scale: f64) {
+    ///
+    /// A node's own drawing (everything above except the layers that wrap its children)
+    /// is a fragment encoded in coordinates local to its border box at scale 1, and
+    /// appended at the node's position and the window's scale. Opacity groups and box
+    /// clips are encoded directly in window coordinates.
+    pub fn paint(&mut self, scene: &mut Scene, scale: f64) {
         let transform = Affine::scale(scale);
         // Opacity must not clip overflowing children, so groups of nodes that do not clip
         // cover the whole viewport.
@@ -187,32 +231,33 @@ impl SceneTree {
                 // Everything inside would be clipped away.
                 continue;
             }
-            let rect = Rect::new(
-                r.x as f64,
-                r.y as f64,
-                (r.x + r.width) as f64,
-                (r.y + r.height) as f64,
+            let origin = Vec2::new(r.x as f64, r.y as f64);
+            let boxes = Boxes::new(
+                Rect::new(
+                    origin.x,
+                    origin.y,
+                    origin.x + r.width as f64,
+                    origin.y + r.height as f64,
+                ),
+                style,
             );
-            let radii = fit_radii(rect, style.corner_radii());
-            let shape = RoundedRect::from_rect(rect, radii);
-            let border = style.border_width.filter(|w| *w > 0.0).unwrap_or(0.0) as f64;
-            // The padding box (inside the border) with the inner radii, as in CSS.
-            let padding_box = rect.inset(-border);
-            let padding_radii = shrink(radii, border);
-            let padding_visible = padding_box.width() > 0.0 && padding_box.height() > 0.0;
-            // `None` when the border leaves no room, so the content is fully clipped.
-            let clip = (clips && padding_visible)
-                .then(|| RoundedRect::from_rect(padding_box, padding_radii));
-            let content_visible = !clips || clip.is_some();
-            let shadows = style.box_shadow.as_deref().unwrap_or_default();
-            let has_outer_shadow = has_size && shadows.iter().any(|s| !s.inset);
+            let content_visible = !clips || boxes.clip.is_some();
+            let has_outer_shadow = has_size
+                && style
+                    .box_shadow
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|s| !s.inset);
+            // A paragraph root draws its inline subtree itself, inside its fragment.
+            let is_paragraph = matches!(node.kind, NodeKind::Text | NodeKind::RawText);
 
             if opacity < 1.0 {
                 // A clipping node shows nothing outside its border box, except its outer
                 // shadows, so its group can be that tight; otherwise overflowing children
                 // and shadows need the whole viewport.
                 let pushed = if clips && !has_outer_shadow {
-                    scene.push_layer(Fill::NonZero, Mix::Normal, opacity, transform, &shape);
+                    scene.push_layer(Fill::NonZero, Mix::Normal, opacity, transform, &boxes.shape);
                     true
                 } else if let Some(viewport) = viewport {
                     scene.push_layer(Fill::NonZero, Mix::Normal, opacity, transform, &viewport);
@@ -225,11 +270,11 @@ impl SceneTree {
                     stack.push(Visit::PopLayer);
                 }
             }
-            if clip.is_some() {
+            // A paragraph's clip opens and closes inside its fragment.
+            let box_clip = boxes.clip.filter(|_| !is_paragraph);
+            if box_clip.is_some() {
                 stack.push(Visit::PopLayer);
             }
-            // A paragraph root draws its inline subtree itself.
-            let is_paragraph = matches!(node.kind, NodeKind::Text | NodeKind::RawText);
             if !is_paragraph && content_visible {
                 // Reversed onto the stack, so the lowest `zIndex` is painted first.
                 let children = self.children_in_paint_order(id);
@@ -237,55 +282,119 @@ impl SceneTree {
             }
 
             if has_size {
-                let current_color = || self.resolved_color(id);
-                if has_outer_shadow {
-                    paint_outer_shadows(scene, transform, &shape, shadows, current_color());
-                }
-                if let Some(bg) = style.background_color {
-                    scene.fill(Fill::NonZero, transform, to_vello(bg, 1.0), None, &shape);
-                }
-                if let Some(image) = &style.background_image {
-                    let GradientBrush {
-                        brush,
-                        transform: bt,
-                    } = gradient_brush(image, rect);
-                    scene.fill(Fill::NonZero, transform, &brush, bt, &shape);
-                }
-                if padding_visible && shadows.iter().any(|s| s.inset) {
-                    let padding = RoundedRect::from_rect(padding_box, padding_radii);
-                    paint_inset_shadows(scene, transform, &padding, shadows, current_color());
-                }
-                if let Some(paint) = &style.border_color
-                    && border > 0.0
+                self.refresh_fragment(id, r);
+                if let Some(fragment) = self.paint_cache.get(&id).and_then(|c| c.fragment.as_ref())
                 {
-                    // Stroke is centered on the path: inset by half the width so the
-                    // border stays inside the border box like CSS.
-                    let half = border / 2.0;
-                    let path = RoundedRect::from_rect(rect.inset(-half), shrink(radii, half));
-                    let stroke = Stroke::new(border);
-                    match paint {
-                        Paint::Color(c) => {
-                            scene.stroke(&stroke, transform, to_vello(*c, 1.0), None, &path);
-                        }
-                        Paint::Gradient(g) => {
-                            // Laid out in the border box, like `backgroundImage`.
-                            let GradientBrush {
-                                brush,
-                                transform: bt,
-                            } = gradient_brush(g, rect);
-                            scene.stroke(&stroke, transform, &brush, bt, &path);
-                        }
-                    }
+                    scene.append(fragment, Some(transform * Affine::translate(origin)));
                 }
             }
             // After the node's own background and border, which the clip must not cut.
-            if let Some(clip) = &clip {
+            if let Some(clip) = &box_clip {
                 scene.push_clip_layer(Fill::NonZero, transform, clip);
             }
-            if is_paragraph && has_size && content_visible {
-                self.paint_paragraph(scene, scale, id);
+        }
+    }
+
+    /// Re-encodes the cached drawing of `id` (laid out at `r`) if it is marked dirty,
+    /// has none yet, or its size or paragraph content box moved within it. A move of
+    /// the whole node keeps its drawing: composition places it.
+    fn refresh_fragment(&mut self, id: NodeId, r: LayoutRect) {
+        let size = (r.width, r.height);
+        let content = self.content_rect(id).map(|c| LayoutRect {
+            x: c.x - r.x,
+            y: c.y - r.y,
+            ..c
+        });
+        let fresh = self
+            .paint_cache
+            .get(&id)
+            .is_some_and(|c| c.size == size && c.content == content);
+        if fresh && !self.paint_dirty.contains(&id) {
+            return;
+        }
+        let fragment = self.encode_fragment(id);
+        self.paint_encodes += 1;
+        self.paint_dirty.remove(&id);
+        self.paint_cache.insert(
+            id,
+            CachedPaint {
+                size,
+                content,
+                fragment,
+            },
+        );
+    }
+
+    /// Encodes what node `id` draws itself, relative to its border box's top-left
+    /// corner, at scale 1: shadows, backgrounds and border, and for a paragraph root its
+    /// clip and glyphs. `None` when that is nothing, or the node has no size.
+    pub(crate) fn encode_fragment(&self, id: NodeId) -> Option<Scene> {
+        let node = self.node(id)?;
+        let r = self.layout_rect(id)?;
+        if !(r.width > 0.0 && r.height > 0.0) {
+            return None;
+        }
+        let style = &node.props.style;
+        let boxes = Boxes::new(Rect::new(0.0, 0.0, r.width as f64, r.height as f64), style);
+        let mut scene = Scene::new();
+        let t = Affine::IDENTITY;
+        let shadows = style.box_shadow.as_deref().unwrap_or_default();
+        let current_color = || self.resolved_color(id);
+        if shadows.iter().any(|s| !s.inset) {
+            paint_outer_shadows(&mut scene, t, &boxes.shape, shadows, current_color());
+        }
+        if let Some(bg) = style.background_color {
+            scene.fill(Fill::NonZero, t, to_vello(bg, 1.0), None, &boxes.shape);
+        }
+        if let Some(image) = &style.background_image {
+            let GradientBrush {
+                brush,
+                transform: bt,
+            } = gradient_brush(image, boxes.rect);
+            scene.fill(Fill::NonZero, t, &brush, bt, &boxes.shape);
+        }
+        if is_visible(boxes.padding_box) && shadows.iter().any(|s| s.inset) {
+            let padding = RoundedRect::from_rect(boxes.padding_box, boxes.padding_radii);
+            paint_inset_shadows(&mut scene, t, &padding, shadows, current_color());
+        }
+        if let Some(paint) = &style.border_color
+            && boxes.border > 0.0
+        {
+            // Stroke is centered on the path: inset by half the width so the border stays
+            // inside the border box like CSS.
+            let half = boxes.border / 2.0;
+            let path =
+                RoundedRect::from_rect(boxes.rect.inset(-half), shrink(boxes.shape.radii(), half));
+            let stroke = Stroke::new(boxes.border);
+            match paint {
+                Paint::Color(c) => {
+                    scene.stroke(&stroke, t, to_vello(*c, 1.0), None, &path);
+                }
+                Paint::Gradient(g) => {
+                    // Laid out in the border box, like `backgroundImage`.
+                    let GradientBrush {
+                        brush,
+                        transform: bt,
+                    } = gradient_brush(g, boxes.rect);
+                    scene.stroke(&stroke, t, &brush, bt, &path);
+                }
             }
         }
+        if matches!(node.kind, NodeKind::Text | NodeKind::RawText)
+            && (!clips_content(style) || boxes.clip.is_some())
+        {
+            if let Some(clip) = &boxes.clip {
+                scene.push_clip_layer(Fill::NonZero, t, clip);
+            }
+            self.paint_paragraph(&mut scene, id, (r.x, r.y));
+            if boxes.clip.is_some() {
+                scene.pop_layer();
+            }
+        }
+        // Glyph runs are resources until render time, so they add no path tags.
+        let encoding = scene.encoding();
+        let empty = encoding.is_empty() && encoding.resources.glyph_runs.is_empty();
+        (!empty).then_some(scene)
     }
 
     /// Product of the opacity of `span` and of each inline ancestor up to, but not
@@ -303,14 +412,15 @@ impl SceneTree {
         opacity
     }
 
-    /// Draws the glyphs of the paragraph rooted at `root` inside its content box.
-    fn paint_paragraph(&self, scene: &mut Scene, scale: f64, root: NodeId) {
+    /// Draws the glyphs of the paragraph rooted at `root` inside its content box, in
+    /// coordinates relative to the root's border box, whose window position is `origin`.
+    fn paint_paragraph(&self, scene: &mut Scene, root: NodeId, origin: (f32, f32)) {
         let (Some(paragraph), Some(content)) = (self.paragraph(root), self.content_rect(root))
         else {
             return;
         };
         let transform =
-            Affine::scale(scale) * Affine::translate((content.x as f64, content.y as f64));
+            Affine::translate(((content.x - origin.0) as f64, (content.y - origin.1) as f64));
         // Variable-font axis positions; usually empty, reused across runs.
         let mut coords: Vec<i16> = Vec::new();
         for line in paragraph.layout.lines() {

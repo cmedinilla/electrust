@@ -75,7 +75,7 @@ pub(crate) fn same_encoding(actual: &Scene, expected: &Scene) -> bool {
         && a.draw_data == e.draw_data
 }
 
-pub(crate) fn paint(tree: &SceneTree) -> Vec<Draw> {
+pub(crate) fn paint(tree: &mut SceneTree) -> Vec<Draw> {
     let mut scene = Scene::new();
     tree.paint(&mut scene, 2.0);
     draws(&scene)
@@ -114,7 +114,7 @@ fn layer_counts(draws: &[Draw]) -> (usize, usize) {
 
 #[test]
 fn translucent_parent_wraps_its_subtree_in_one_layer() {
-    let draws = paint(&parent_child(r#","opacity":0.5"#, ""));
+    let draws = paint(&mut parent_child(r#","opacity":0.5"#, ""));
     assert_eq!(
         draws,
         [
@@ -128,7 +128,7 @@ fn translucent_parent_wraps_its_subtree_in_one_layer() {
 
 #[test]
 fn nested_translucent_nodes_nest_layers() {
-    let draws = paint(&parent_child(r#","opacity":0.5"#, r#","opacity":0.5"#));
+    let draws = paint(&mut parent_child(r#","opacity":0.5"#, r#","opacity":0.5"#));
     assert_eq!(
         draws,
         [
@@ -144,14 +144,14 @@ fn nested_translucent_nodes_nest_layers() {
 
 #[test]
 fn colors_keep_their_own_alpha_inside_a_layer() {
-    let tree = tree(
+    let mut tree = tree(
         r##"[
         {"op":"createNode","id":1,"kind":"box","props":{"style":{"width":10,"height":10,"opacity":0.5,"backgroundColor":"#ff000080","borderWidth":1,"borderColor":"#00ff00"}}},
         {"op":"appendChild","parent":0,"child":1}
     ]"##,
     );
     assert_eq!(
-        paint(&tree),
+        paint(&mut tree),
         [
             Draw::BeginLayer { alpha: 0.5 },
             Draw::Color { alpha: 0x80 },
@@ -164,7 +164,7 @@ fn colors_keep_their_own_alpha_inside_a_layer() {
 #[test]
 fn opaque_tree_has_no_layers() {
     for style in ["", r#","opacity":1"#] {
-        let tree = parent_child(style, style);
+        let mut tree = parent_child(style, style);
         let mut scene = Scene::new();
         tree.paint(&mut scene, 1.0);
         assert_eq!(scene.encoding().n_clips, 0, "style {style:?}");
@@ -174,8 +174,8 @@ fn opaque_tree_has_no_layers() {
 
 #[test]
 fn zero_opacity_skips_the_subtree() {
-    let tree = parent_child(r#","opacity":0"#, "");
-    assert_eq!(paint(&tree), []);
+    let mut tree = parent_child(r#","opacity":0"#, "");
+    assert_eq!(paint(&mut tree), []);
     // Still laid out and hittable, as Suspense hiding relies on.
     assert!(tree.layout_rect(2).is_some());
     assert_eq!(tree.hit_path(50.0, 50.0).last(), Some(&2));
@@ -183,18 +183,18 @@ fn zero_opacity_skips_the_subtree() {
 
 #[test]
 fn out_of_range_opacity_is_clamped() {
-    let draws = paint(&parent_child(r#","opacity":1.5"#, ""));
+    let draws = paint(&mut parent_child(r#","opacity":1.5"#, ""));
     assert_eq!(layer_counts(&draws), (0, 0));
     assert_eq!(draws.len(), 2);
 
-    assert_eq!(paint(&parent_child(r#","opacity":-1"#, "")), []);
+    assert_eq!(paint(&mut parent_child(r#","opacity":-1"#, "")), []);
 }
 
 #[test]
 fn layers_balance_when_the_tree_ends_in_translucent_nodes() {
     // #1 translucent and zero-size, with an overflowing translucent child #2 that holds
     // translucent #3; all of them are the last nodes in paint order.
-    let tree = tree(
+    let mut tree = tree(
         r##"[
         {"op":"createNode","id":1,"kind":"box","props":{"style":{"width":0,"height":0,"opacity":0.5}}},
         {"op":"createNode","id":2,"kind":"box","props":{"style":{"width":50,"height":50,"flexShrink":0,"opacity":0.5,"backgroundColor":"#ff0000"}}},
@@ -204,7 +204,7 @@ fn layers_balance_when_the_tree_ends_in_translucent_nodes() {
         {"op":"appendChild","parent":0,"child":1}
     ]"##,
     );
-    let draws = paint(&tree);
+    let draws = paint(&mut tree);
     assert_eq!(layer_counts(&draws), (3, 3), "{draws:?}");
     assert_eq!(draws.last(), Some(&Draw::EndLayer));
     // The zero-size node draws nothing itself but still fades its overflowing child.
@@ -243,10 +243,22 @@ fn hidden_overflow_lets_a_flex_item_shrink_below_its_content() {
 
 // ---- overflow: hidden ----
 
-pub(crate) fn paint_at_1x(tree: &SceneTree) -> Scene {
+pub(crate) fn paint_at_1x(tree: &mut SceneTree) -> Scene {
     let mut scene = Scene::new();
     tree.paint(&mut scene, 1.0);
     scene
+}
+
+/// Appends a node's own drawing the way `paint` composes it: `draw` encodes it in
+/// coordinates local to the node's border box, and the fragment is appended at `origin`
+/// (window coordinates, scale 1).
+pub(crate) fn node(scene: &mut Scene, origin: (f64, f64), draw: impl FnOnce(&mut Scene)) {
+    let mut fragment = Scene::new();
+    draw(&mut fragment);
+    scene.append(
+        &fragment,
+        Some(Affine::scale(1.0) * Affine::translate(origin)),
+    );
 }
 
 pub(crate) fn rounded(x0: f64, y0: f64, x1: f64, y1: f64, radius: f64) -> RoundedRect {
@@ -269,7 +281,7 @@ pub(crate) const RED: [u8; 4] = [255, 0, 0, 255];
 
 #[test]
 fn child_larger_than_its_parent_is_clipped_to_the_parent() {
-    let tree = tree(
+    let mut tree = tree(
         r##"[
         {"op":"createNode","id":1,"kind":"box","props":{"style":{"width":100,"height":100,"overflow":"hidden","backgroundColor":"#ffffff"}}},
         {"op":"createNode","id":2,"kind":"box","props":{"style":{"width":300,"height":300,"backgroundColor":"#ff0000"}}},
@@ -278,20 +290,24 @@ fn child_larger_than_its_parent_is_clipped_to_the_parent() {
     ]"##,
     );
     let mut expected = Scene::new();
-    fill(&mut expected, WHITE, &rounded(0.0, 0.0, 100.0, 100.0, 0.0));
+    node(&mut expected, (0.0, 0.0), |s| {
+        fill(s, WHITE, &rounded(0.0, 0.0, 100.0, 100.0, 0.0));
+    });
     expected.push_clip_layer(
         Fill::NonZero,
         Affine::IDENTITY,
         &rounded(0.0, 0.0, 100.0, 100.0, 0.0),
     );
-    fill(&mut expected, RED, &rounded(0.0, 0.0, 300.0, 300.0, 0.0));
+    node(&mut expected, (0.0, 0.0), |s| {
+        fill(s, RED, &rounded(0.0, 0.0, 300.0, 300.0, 0.0));
+    });
     expected.pop_layer();
-    assert!(same_encoding(&paint_at_1x(&tree), &expected));
+    assert!(same_encoding(&paint_at_1x(&mut tree), &expected));
 }
 
 #[test]
 fn border_stays_outside_the_rounded_inner_clip() {
-    let tree = tree(
+    let mut tree = tree(
         r##"[
         {"op":"createNode","id":1,"kind":"box","props":{"style":{"width":100,"height":100,"overflow":"hidden","borderWidth":2,"borderRadius":8,"borderColor":"#ffffff"}}},
         {"op":"createNode","id":2,"kind":"box","props":{"style":{"width":100,"height":100,"backgroundColor":"#ff0000"}}},
@@ -300,28 +316,33 @@ fn border_stays_outside_the_rounded_inner_clip() {
     ]"##,
     );
     let mut expected = Scene::new();
-    expected.stroke(
-        &Stroke::new(2.0),
-        Affine::IDENTITY,
-        VColor::from_rgba8(255, 255, 255, 255),
-        None,
-        &rounded(1.0, 1.0, 99.0, 99.0, 7.0),
-    );
+    node(&mut expected, (0.0, 0.0), |s| {
+        s.stroke(
+            &Stroke::new(2.0),
+            Affine::IDENTITY,
+            VColor::from_rgba8(255, 255, 255, 255),
+            None,
+            &rounded(1.0, 1.0, 99.0, 99.0, 7.0),
+        );
+    });
     // Padding box (inset by the border) with radius 8 - 2 = 6.
     expected.push_clip_layer(
         Fill::NonZero,
         Affine::IDENTITY,
         &rounded(2.0, 2.0, 98.0, 98.0, 6.0),
     );
-    fill(&mut expected, RED, &rounded(2.0, 2.0, 102.0, 102.0, 0.0));
+    // The child sits at the padding box's origin.
+    node(&mut expected, (2.0, 2.0), |s| {
+        fill(s, RED, &rounded(0.0, 0.0, 100.0, 100.0, 0.0));
+    });
     expected.pop_layer();
-    assert!(same_encoding(&paint_at_1x(&tree), &expected));
+    assert!(same_encoding(&paint_at_1x(&mut tree), &expected));
 }
 
 #[test]
 fn nested_clips_nest_layers() {
     // #2 clips and sticks out of clipping #1; #3 is inside both.
-    let tree = tree(
+    let mut tree = tree(
         r##"[
         {"op":"createNode","id":1,"kind":"box","props":{"style":{"width":100,"height":100,"overflow":"hidden"}}},
         {"op":"createNode","id":2,"kind":"box","props":{"style":{"width":80,"height":80,"margin":{"left":50},"overflow":"hidden"}}},
@@ -332,7 +353,7 @@ fn nested_clips_nest_layers() {
     ]"##,
     );
     assert_eq!(
-        paint(&tree),
+        paint(&mut tree),
         [
             Draw::BeginClip,
             Draw::BeginClip,
@@ -346,7 +367,7 @@ fn nested_clips_nest_layers() {
 #[test]
 fn visible_overflow_adds_no_clip() {
     for style in ["", r#","overflow":"visible""#] {
-        let draws = paint(&parent_child(style, ""));
+        let draws = paint(&mut parent_child(style, ""));
         assert_eq!(layer_counts(&draws), (0, 0), "style {style:?}");
         assert_eq!(draws.len(), 2);
     }
@@ -362,7 +383,7 @@ fn clipping_node_with_no_room_inside_hides_its_subtree() {
         ),
         (r#""width":0,"height":0"#, 0),
     ] {
-        let tree = tree(&format!(
+        let mut tree = tree(&format!(
             r##"[
             {{"op":"createNode","id":1,"kind":"box","props":{{"style":{{{box_style},"overflow":"hidden","opacity":0.5}}}}}},
             {{"op":"createNode","id":2,"kind":"box","props":{{"style":{{"width":50,"height":50,"flexShrink":0,"backgroundColor":"#ff0000"}}}}}},
@@ -370,7 +391,7 @@ fn clipping_node_with_no_room_inside_hides_its_subtree() {
             {{"op":"appendChild","parent":0,"child":1}}
         ]"##
         ));
-        let draws = paint(&tree);
+        let draws = paint(&mut tree);
         assert!(!draws.contains(&Draw::BeginClip), "{draws:?}");
         let colors = draws
             .iter()
@@ -384,7 +405,7 @@ fn clipping_node_with_no_room_inside_hides_its_subtree() {
 
 #[test]
 fn translucent_clipping_box_fades_as_one_tight_group() {
-    let tree = tree(
+    let mut tree = tree(
         r##"[
         {"op":"createNode","id":1,"kind":"box","props":{"style":{"width":100,"height":100,"borderRadius":10,"overflow":"hidden","opacity":0.5,"backgroundColor":"#ffffff"}}},
         {"op":"createNode","id":2,"kind":"box","props":{"style":{"width":300,"height":300,"backgroundColor":"#ff0000"}}},
@@ -402,22 +423,24 @@ fn translucent_clipping_box_fades_as_one_tight_group() {
         Affine::IDENTITY,
         &border_box,
     );
-    fill(&mut expected, WHITE, &border_box);
+    node(&mut expected, (0.0, 0.0), |s| fill(s, WHITE, &border_box));
     expected.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &border_box);
-    fill(&mut expected, RED, &rounded(0.0, 0.0, 300.0, 300.0, 0.0));
+    node(&mut expected, (0.0, 0.0), |s| {
+        fill(s, RED, &rounded(0.0, 0.0, 300.0, 300.0, 0.0));
+    });
     expected.pop_layer();
     expected.pop_layer();
-    assert!(same_encoding(&paint_at_1x(&tree), &expected));
+    assert!(same_encoding(&paint_at_1x(&mut tree), &expected));
 }
 
 #[test]
 fn hidden_node_and_its_subtree_draw_nothing() {
-    let draws = paint(&parent_child(
+    let draws = paint(&mut parent_child(
         r##","display":"none","borderWidth":2,"borderColor":"#000000""##,
         "",
     ));
     assert!(draws.is_empty(), "{draws:?}");
     // Hiding only the child still draws the parent.
-    let draws = paint(&parent_child("", r#","display":"none""#));
+    let draws = paint(&mut parent_child("", r#","display":"none""#));
     assert_eq!(draws, [Draw::Color { alpha: 255 }]);
 }

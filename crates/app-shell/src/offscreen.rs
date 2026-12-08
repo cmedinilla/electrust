@@ -57,8 +57,8 @@ impl Offscreen {
         })
     }
 
-    /// Paints `tree` and writes it to `<dir>/<name>.png`.
-    pub fn write(&mut self, tree: &SceneTree, name: &str) -> anyhow::Result<PathBuf> {
+    /// Paints `tree` (which updates its paint cache) and writes it to `<dir>/<name>.png`.
+    pub fn write(&mut self, tree: &mut SceneTree, name: &str) -> anyhow::Result<PathBuf> {
         let mut scene = Scene::new();
         tree.paint(&mut scene, self.scale);
         let pixels = self.render(&scene)?;

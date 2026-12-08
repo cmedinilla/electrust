@@ -27,6 +27,8 @@ pub use scene_tree::{Node, SceneTree, ScrollChange};
 pub use vello;
 
 #[cfg(test)]
+mod damage_tests;
+#[cfg(test)]
 mod decoration_tests;
 #[cfg(test)]
 mod grid_tests;

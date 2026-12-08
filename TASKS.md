@@ -77,6 +77,10 @@ React sends a batch of nodes to `ui-engine`.
 
 **Exit criterion:** the counter shows "Clicks: N" with crisp glyphs on HiDPI screens and layout matches measurement.
 
+**Status:** ✅ complete (2026-12-08). Every item is done. `--render-png` frames at 2× show
+crisp glyphs, and `text_tests.rs` checks with the Inter fixture that each paragraph's box is
+its measured size rounded up to whole px, with every line inside it.
+
 ---
 
 ## Phase 4: Event system and interactivity (hit-testing)

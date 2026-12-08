@@ -254,6 +254,70 @@ should gain a step for it. Subtrees are not cached as a whole: that would copy e
 encoding once per ancestor, and composition is already a plain memcpy per node.
 `paint_encodes()` counts fragment encodings for tests and diagnostics.
 
+**ADR-014: bundled fonts.** `registerFont(face)` crosses the bridge through its own op,
+`op_register_font`, not as a `UiCommand`: fonts are app-wide, while batches belong to one
+window and to React commits. It goes through the same ordered `HostQueue`, so fonts
+registered before `render()` are loaded before the first batch is applied. `core-protocol`
+rejects descriptors whose `src` is absolute or contains `..`. File I/O stays in
+`app-shell` (`fonts.rs`): `src` is resolved against the bundle's directory and read
+synchronously when the queue is drained (fonts are small, local and registered at
+startup). The bytes are wrapped once in `ui_engine::FontData` (an `Arc`-backed blob) and
+registered in every window's fontique collection, and in windows opened later, without
+copying. fontique looks up registered families before system ones, so a registered
+family shadows an installed font of the same name. Registering marks every paragraph
+dirty, so text shaped earlier with a fallback is re-shaped. Load errors are logged, never
+fatal, in line with invariant 8.
+
+**ADR-015: text caches.** The TASKS item asks for a cache keyed by (text, style, max
+width). Shaping does not depend on width, so `ui-engine/src/text.rs` splits that key in
+two. The **shaping cache** (one per window's text engine, 1024 entries, least recently
+used evicted) maps a `ShapeKey` (the text plus the shaping style of the root and of each
+span, with its byte range) to a shaped layout broken with no width limit. Paragraphs with
+the same key, including one that React destroys and creates again, clone that layout
+instead of shaping. Glyph runs carry brush *indices*, and colors and opacity are resolved
+per node at paint time, so they are not part of the key. The **line-break memo** lives in
+each paragraph: it keeps the sizes measured at its last four widths, and the width and
+alignment its lines are currently broken at. parley aligns lines while breaking them, so
+the final break after layout is skipped only when both match. Registering a font clears
+the shaping cache, since cached layouts may have resolved a family to a fallback.
+`SceneTree::text_builds()` counts shaping passes and `text_line_breaks()` counts breaking
+passes, so tests can check that work was skipped.
+
+**ADR-016: international text.** `direction` is paragraph-level, because parley takes one
+base direction per layout. Unlike `textAlign`, it is inherited (as in CSS), so it is
+resolved from the paragraph root and its ancestors, and it is part of the shape key. The
+default `auto` (first strong character) keeps the earlier behavior instead of CSS's
+`ltr`. `lang` is per span: `core-protocol` checks only the BCP 47 shape, and the text
+engine passes it to parley as a locale for Han unification and language-specific
+shaping. parley keeps only language, script and region, so a tag it cannot keep is
+logged and ignored rather than rejected. The implicit `emoji` family comes from parley
+itself: it queries the span's families and then the `emoji` generic for every emoji
+cluster. Appending `emoji` to every family list would also pull digits, `#` and `*` into
+the emoji font. Color glyphs (COLR, sbix, CBDT) are drawn by Vello in their own colors,
+so the brush alpha that fades outline spans does not reach them: a color-font run in a
+span with opacity below 1 is drawn opaque into its own layer at that opacity. Tests that
+need system fonts (emoji, Arabic, CJK) skip with a message when none covers the text;
+Ubuntu CI installs Noto Color Emoji and Noto CJK so they run there too.
+
+**ADR-017: text selection.** Each `SceneTree` (one per window) holds at most one
+selection, as a parley `Selection` in one paragraph. That is byte offsets plus
+affinities, never a reference into layout data, so it survives cached layout clones,
+re-breaking and bidi reordering, and it is resolved against the current layout when it
+is queried or painted. Offsets cross the bridge as UTF-16 (JS string indices).
+`setSelection` is queued like `scrollTo` and resolved after the next layout, so it can
+target a paragraph created in the same batch. After every layout the selection is
+cleared if its paragraph is gone, hidden or no longer `userSelect: "text"`, and clamped
+to changed text. One helper (`update_selection`) makes every change: it marks the old
+and new paragraph roots for repainting (the highlight and caret are part of the root's
+cached drawing, between its border and glyphs) and records changes for
+`selectionChange`, except those caused by `setSelection`. `selectionColor` and
+`caretColor` are inherited, so a change marks the paragraph roots below the node.
+Pointer handling for hover, pointer events and selection lives in
+`app-shell/src/input.rs` (`PointerInput`). It returns the events to send, so the
+windowed and headless paths share it and it is unit-tested without winit or V8. A drag
+captures the pointer: it freezes hover, which is recomputed when the drag ends, and
+disables wheel scrolling.
+
 ## Subsystem status
 
 | Subsystem | Status |

@@ -2,6 +2,7 @@
 
 use core_protocol::{BoxShadow, Color, NodeId, NodeKind, Paint, ROOT_NODE_ID, Style};
 use parley::PositionedLayoutItem;
+use parley::editing::Selection;
 use vello::kurbo::{
     Affine, BezPath, Diagonal2, Rect, RoundedRect, RoundedRectRadii, Shape, Stroke, Vec2,
 };
@@ -13,6 +14,12 @@ use crate::layout::{LayoutRect, clips_content};
 use crate::scene_tree::CachedPaint;
 use crate::shapes::{fit_radii, shrink, single_radius, spread_radii};
 use crate::{Node, SceneTree};
+
+/// Highlight color of selections whose paragraph has no `selectionColor`.
+const DEFAULT_SELECTION_COLOR: Color = Color::rgba(0x33, 0x90, 0xff, 0x66);
+
+/// Caret width in logical px.
+const CARET_WIDTH: f32 = 1.0;
 
 /// Outline expansion for synthetic bold, as a fraction of the font size.
 const SYNTHETIC_BOLD_EM: f64 = 0.02;
@@ -421,6 +428,21 @@ impl SceneTree {
         };
         let transform =
             Affine::translate(((content.x - origin.0) as f64, (content.y - origin.1) as f64));
+        let selection = self
+            .selection
+            .filter(|s| s.root == root)
+            .map(|s| s.selection.refresh(&paragraph.layout));
+        if let Some(selection) = selection.filter(|s| !s.is_collapsed()) {
+            let color = to_vello(
+                self.inherited(root, |s| s.selection_color)
+                    .unwrap_or(DEFAULT_SELECTION_COLOR),
+                1.0,
+            );
+            selection.geometry_with(&paragraph.layout, |rect, _line| {
+                let rect = Rect::new(rect.x0, rect.y0, rect.x1, rect.y1);
+                scene.fill(Fill::NonZero, transform, color, None, &rect);
+            });
+        }
         // Variable-font axis positions; usually empty, reused across runs.
         let mut coords: Vec<i16> = Vec::new();
         for line in paragraph.layout.lines() {
@@ -434,10 +456,27 @@ impl SceneTree {
                     .get(glyph_run.style().brush as usize)
                     .copied()
                     .unwrap_or(root);
+                let opacity = self.inline_opacity(span_node, root);
+                // Color glyphs ignore the brush, so brush alpha cannot fade them: draw
+                // the run opaque into a layer blended at the span's opacity instead.
+                let faded_layer = opacity < 1.0 && is_color_font(run.font());
                 let color = to_vello(
                     self.resolved_color(span_node),
-                    self.inline_opacity(span_node, root),
+                    if faded_layer { 1.0 } else { opacity },
                 );
+                if faded_layer {
+                    // Generous bounds: emoji often overflow the line box.
+                    let size = run.font_size() as f64;
+                    let x = glyph_run.offset() as f64;
+                    let baseline = glyph_run.baseline() as f64;
+                    let bounds = Rect::new(
+                        x - size,
+                        baseline - 2.0 * size,
+                        x + glyph_run.advance() as f64 + size,
+                        baseline + size,
+                    );
+                    scene.push_layer(Fill::NonZero, Mix::Normal, opacity, transform, &bounds);
+                }
                 coords.clear();
                 coords.extend(run.normalized_coords().iter().map(|c| c.to_bits()));
                 let synthesis = run.synthesis();
@@ -463,7 +502,30 @@ impl SceneTree {
                         y: g.y,
                     }),
                 );
+                if faded_layer {
+                    scene.pop_layer();
+                }
             }
         }
+        // Read-only text has no caret unless a `caretColor` asks for one.
+        if let Some(selection) = selection.filter(Selection::is_collapsed)
+            && let Some(caret) = self.inherited(root, |s| s.caret_color)
+        {
+            let rect = selection.focus().geometry(&paragraph.layout, CARET_WIDTH);
+            let rect = Rect::new(rect.x0, rect.y0, rect.x1, rect.y1);
+            scene.fill(Fill::NonZero, transform, to_vello(caret, 1.0), None, &rect);
+        }
     }
+}
+
+/// Whether Vello draws this font's glyphs in their own colors (COLR/CPAL or embedded
+/// bitmaps): the same check as `vello::Scene::draw_glyphs`. Unreadable fonts count as
+/// outline fonts.
+fn is_color_font(font: &vello::peniko::FontData) -> bool {
+    use skrifa::MetadataProvider;
+    use skrifa::raw::TableProvider;
+    let Ok(font) = skrifa::FontRef::from_index(font.data.data(), font.index) else {
+        return false;
+    };
+    font.colr().is_ok() && font.cpal().is_ok() || !font.bitmap_strikes().is_empty()
 }

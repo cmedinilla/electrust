@@ -13,13 +13,16 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use core_protocol::{NodeId, NodeKind, Overflow, Props, ROOT_NODE_ID, Style, TextAlign, UiCommand};
+use core_protocol::{
+    NodeId, NodeKind, Overflow, Props, ROOT_NODE_ID, SelectionRequest, Style, TextAlign, UiCommand,
+};
 use taffy::prelude::*;
 
 use crate::EngineError;
 use crate::layout::{LayoutRect, Viewport, to_taffy};
+use crate::selection::{SelectionChange, TextSelection};
 use crate::text::{
-    DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, FontSource, Paragraph,
+    DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, FontData, FontSource, Paragraph,
     ParagraphSource, SpanStyle, TextEngine,
 };
 
@@ -63,7 +66,7 @@ impl ScrollState {
 
 /// Retained scene tree + mirrored Taffy tree + cached absolute layout.
 pub struct SceneTree {
-    nodes: HashMap<NodeId, Node>,
+    pub(crate) nodes: HashMap<NodeId, Node>,
     /// Leaf context = the paragraph root the leaf measures (for `text`/`rawText`).
     taffy: TaffyTree<NodeId>,
     rects: HashMap<NodeId, LayoutRect>,
@@ -80,13 +83,22 @@ pub struct SceneTree {
     /// per node, in order of first change.
     scroll_changes: Vec<ScrollChange>,
     /// Incremented on every change that requires a repaint.
-    generation: u64,
+    pub(crate) generation: u64,
+    /// The window's selection (see `selection.rs`).
+    pub(crate) selection: Option<TextSelection>,
+    /// UTF-16 (anchor, focus) of `selection` when it was last set, by root.
+    pub(crate) selection_offsets: Option<(NodeId, (u32, u32))>,
+    /// A `setSelection` waiting for the next layout.
+    pub(crate) pending_selection: Option<(NodeId, SelectionRequest)>,
+    /// Selection changes since the last [`SceneTree::take_selection_changes`].
+    pub(crate) selection_changes: Vec<SelectionChange>,
     /// Each painted node's own drawing, encoded in its local coordinates (see `paint`).
     pub(crate) paint_cache: HashMap<NodeId, CachedPaint>,
     /// Nodes whose drawing inputs changed since they were last encoded. Every change
     /// that can alter what a node draws must add a mark here, including changes to
-    /// another node whose style it reads: today that is `color`, which is inherited.
-    /// A new style property read across nodes must mark the nodes that read it.
+    /// another node whose style it reads: today `color`, `selectionColor` and
+    /// `caretColor`, which are inherited, and the window's selection (see
+    /// `selection.rs`). A new property read across nodes must mark the nodes reading it.
     pub(crate) paint_dirty: HashSet<NodeId>,
     /// Number of fragments encoded so far (for tests and diagnostics).
     pub(crate) paint_encodes: u64,
@@ -141,6 +153,10 @@ impl SceneTree {
             scroll: HashMap::new(),
             scroll_changes: Vec::new(),
             generation: 0,
+            selection: None,
+            selection_offsets: None,
+            pending_selection: None,
+            selection_changes: Vec::new(),
             paint_cache: HashMap::new(),
             paint_dirty: HashSet::new(),
             paint_encodes: 0,
@@ -262,6 +278,28 @@ impl SceneTree {
         }
     }
 
+    /// Marks for re-encoding every paragraph root in the subtree of `id`, and the
+    /// paragraph root that draws `id` if it is inline.
+    fn mark_paint_paragraphs_within(&mut self, id: NodeId) {
+        if let Some(root) = self.paragraph_root_of(id) {
+            self.paint_dirty.insert(root);
+        }
+        let mut stack = vec![id];
+        while let Some(current) = stack.pop() {
+            if self.is_paragraph_root(current) {
+                self.paint_dirty.insert(current);
+            }
+            if let Some(node) = self.nodes.get(&current) {
+                stack.extend(node.children.iter().copied());
+            }
+        }
+    }
+
+    /// Number of line-breaking passes so far (cache and memo hits do not count).
+    pub fn text_line_breaks(&self) -> u64 {
+        self.text.line_breaks()
+    }
+
     /// Applies a whole React commit. Invalid commands are skipped (and reported) so a
     /// single bad mutation cannot take the whole UI down.
     pub fn apply_batch(&mut self, batch: &[UiCommand]) -> Vec<EngineError> {
@@ -288,7 +326,12 @@ impl SceneTree {
                     .get_mut(id)
                     .ok_or(EngineError::UnknownNode(*id))?;
                 let reshape = node.props.style.text_shaping_differs(&props.style);
-                let recolor = node.props.style.color != props.style.color;
+                let old = &node.props.style;
+                // Inherited `color` is read by glyphs and color-less shadows of any node.
+                let recolor = old.color != props.style.color;
+                // The selection colors are read by paragraph roots only.
+                let reselect_colors = old.selection_color != props.style.selection_color
+                    || old.caret_color != props.style.caret_color;
                 node.props = props.clone();
                 self.taffy
                     .set_style(node.layout_id, to_taffy(node.kind, &node.props.style))?;
@@ -302,8 +345,10 @@ impl SceneTree {
                 // An inline span is drawn by its paragraph root.
                 let drawn_by = self.paragraph_root_of(*id).unwrap_or(*id);
                 self.paint_dirty.insert(drawn_by);
+                if reselect_colors {
+                    self.mark_paint_paragraphs_within(*id);
+                }
                 if recolor {
-                    // Descendants inherit `color` (glyphs, shadows without a color).
                     self.mark_paint_subtree(*id);
                 }
                 Ok(())
@@ -339,6 +384,13 @@ impl SceneTree {
                     let state = self.scroll.entry(*id).or_default();
                     state.requested = (x.or(state.requested.0), y.or(state.requested.1));
                 }
+                Ok(())
+            }
+            UiCommand::SetSelection { id, selection } => {
+                if !self.nodes.contains_key(id) {
+                    return Err(EngineError::UnknownNode(*id));
+                }
+                self.request_selection(*id, *selection);
                 Ok(())
             }
         }
@@ -492,6 +544,52 @@ impl SceneTree {
             == Some(NodeKind::Text)
     }
 
+    /// Registers a font file under `face.family` for this tree's text. Every paragraph
+    /// is re-shaped on the next layout, so text shaped with a fallback picks it up.
+    pub fn register_font(
+        &mut self,
+        data: &FontData,
+        face: &core_protocol::FontFace,
+    ) -> Result<(), EngineError> {
+        if self.text.register_font(data, face) == 0 {
+            return Err(EngineError::InvalidFont {
+                family: face.family.clone(),
+            });
+        }
+        let roots: Vec<NodeId> = self
+            .nodes
+            .keys()
+            .copied()
+            .filter(|&id| self.is_paragraph_root(id))
+            .collect();
+        self.dirty_paragraphs.extend(roots);
+        self.layout_dirty = true;
+        Ok(())
+    }
+
+    /// A tree whose shaping cache holds at most `capacity` layouts.
+    #[cfg(test)]
+    pub(crate) fn with_shape_cache_capacity(source: FontSource, capacity: usize) -> Self {
+        let mut tree = Self::with_font_source(source);
+        tree.text = TextEngine::with_shape_cache_capacity(source, capacity);
+        tree
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text_engine_mut(&mut self) -> &mut TextEngine {
+        &mut self.text
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shape_cache_len(&self) -> usize {
+        self.text.shape_cache_len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn first_system_family(&mut self) -> Option<String> {
+        self.text.first_system_family()
+    }
+
     /// Whether `id` is a paragraph root: a `text` or `rawText` with no `text` parent.
     pub fn is_paragraph_root(&self, id: NodeId) -> bool {
         matches!(self.kind_of(id), Some(NodeKind::Text | NodeKind::RawText))
@@ -540,7 +638,7 @@ impl SceneTree {
     }
 
     /// Nearest value of a style property on `id` or its ancestors.
-    fn inherited<T>(&self, id: NodeId, get: impl Fn(&Style) -> Option<T>) -> Option<T> {
+    pub(crate) fn inherited<T>(&self, id: NodeId, get: impl Fn(&Style) -> Option<T>) -> Option<T> {
         let mut current = Some(id);
         while let Some(cid) = current {
             let node = self.nodes.get(&cid)?;
@@ -566,6 +664,7 @@ impl SceneTree {
             italic: self.inherited(id, |s| s.font_style) == Some(core_protocol::FontStyle::Italic),
             line_height: self.inherited(id, |s| s.line_height.map(|l| l.px())),
             letter_spacing: self.inherited(id, |s| s.letter_spacing).unwrap_or(0.0),
+            lang: self.inherited(id, |s| s.lang.as_ref().map(|l| l.as_str().to_owned())),
         }
     }
 
@@ -577,6 +676,7 @@ impl SceneTree {
 
     pub(crate) fn paragraph_source(&self, root: NodeId) -> ParagraphSource {
         let mut source = ParagraphSource {
+            direction: self.inherited(root, |s| s.direction).unwrap_or_default(),
             root_style: self.resolve_span_style(root),
             span_nodes: vec![root],
             ..Default::default()
@@ -679,6 +779,7 @@ impl SceneTree {
 
         self.collect_rects();
         self.finalize_paragraphs();
+        self.sync_selection_after_layout();
         self.layout_dirty = false;
         self.last_viewport = Some(viewport);
         self.generation += 1;

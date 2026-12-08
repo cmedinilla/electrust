@@ -31,6 +31,7 @@ png = "0.17"         # offscreen render check (--render-png)
 # Layout & text
 taffy = "0.16"
 parley = "0.14"   # shares peniko/skrifa/FontData with vello 0.12
+skrifa = "0.49"   # same version as vello 0.12 uses; only reads font tables (color glyph check)
 
 # Async / infra
 tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }

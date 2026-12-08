@@ -22,6 +22,21 @@ export interface WindowOptions {
   height?: number;
 }
 
+/**
+ * A font file shipped with the app (an `@font-face` equivalent), registered app-wide.
+ * `src` is relative to the bundle's directory (`dist/`): `/`-separated, no `..`, not
+ * absolute. Supported formats: `.ttf`, `.otf`, `.ttc`.
+ */
+export interface FontFace {
+  /** The name `fontFamily` matches. Must not be empty. */
+  family: string;
+  src: string;
+  /** Overrides the weight read from the file. */
+  weight?: FontWeight;
+  /** Overrides the style read from the file. */
+  style?: "normal" | "italic";
+}
+
 /** Native -> JS window-level event. `closed`: the native side closed the window. */
 export interface WindowEvent {
   window: WindowId;
@@ -36,7 +51,8 @@ export type EventKind =
   | "pointerUp"
   | "pointerEnter"
   | "pointerLeave"
-  | "scroll";
+  | "scroll"
+  | "selectionChange";
 
 /** `100` (logical px), `"50%"` or `"auto"`. */
 export type Dimension = number | `${number}%` | "auto";
@@ -208,7 +224,10 @@ export interface Style {
   // Text (shaped by the native text engine)
   color?: Color;
   fontSize?: number;
-  /** Comma-separated family list; generics: system-ui, sans-serif, serif, monospace. */
+  /**
+   * Comma-separated family list; generics: system-ui, sans-serif, serif, monospace, emoji.
+   * Emoji fall back to the system emoji font after the listed families.
+   */
   fontFamily?: string;
   /** 1..1000, "normal" (400) or "bold" (700). */
   fontWeight?: FontWeight;
@@ -217,8 +236,30 @@ export interface Style {
   lineHeight?: number;
   /** Extra advance between characters in logical px (may be negative). */
   letterSpacing?: number;
-  /** Paragraph-level: only read on the outermost `<text>`. */
+  /**
+   * Paragraph-level: only read on the outermost `<text>`. `start`/`end` follow the
+   * paragraph's base direction; `left`/`right` do not.
+   */
   textAlign?: "start" | "end" | "left" | "right" | "center";
+  /**
+   * Paragraph base direction, inherited and read on the outermost `<text>`. `"auto"`
+   * (default) uses the first strong character.
+   */
+  direction?: "ltr" | "rtl" | "auto";
+  /**
+   * BCP 47 language tag (`"ja"`, `"zh-Hant"`, `"ar"`), inherited per span. Picks
+   * language-specific fonts and glyph forms. Malformed tags fail the whole command.
+   */
+  lang?: string;
+  /**
+   * `"text"` makes a paragraph selectable with the pointer. Inherited and read on the
+   * outermost `<text>`; default `"none"`.
+   */
+  userSelect?: "none" | "text";
+  /** Selection highlight color, inherited. Default `#3390ff66`. */
+  selectionColor?: Color;
+  /** Caret color for a collapsed selection, inherited. Unset: no caret is drawn. */
+  caretColor?: Color;
 }
 
 export type FontWeight = number | "normal" | "bold";
@@ -238,7 +279,13 @@ export type UiCommand =
   | { op: "removeChild"; parent: NodeId; child: NodeId }
   | { op: "setText"; id: NodeId; text: string }
   /** Clamped to the container's range after the next layout; a missing axis keeps its offset. */
-  | { op: "scrollTo"; id: NodeId; x?: number; y?: number };
+  | { op: "scrollTo"; id: NodeId; x?: number; y?: number }
+  /**
+   * Selects UTF-16 offsets `start` (anchor) to `end` (focus) of the paragraph rooted at
+   * `id`, clamped and snapped to grapheme boundaries; without both, clears it.
+   */
+  | { op: "setSelection"; id: NodeId; start: number; end: number }
+  | { op: "setSelection"; id: NodeId; start?: never; end?: never };
 
 export type PointerButton = "primary" | "secondary" | "auxiliary";
 
@@ -254,4 +301,10 @@ export interface UiEvent {
   /** The target's new scroll offset, on `scroll` events only. */
   scrollX?: number;
   scrollY?: number;
+  /**
+   * The target's selection as UTF-16 offsets (anchor, focus), on `selectionChange`
+   * events only; both missing when the selection was cleared.
+   */
+  selectionStart?: number;
+  selectionEnd?: number;
 }

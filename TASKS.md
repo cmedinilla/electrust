@@ -70,12 +70,16 @@ React sends a batch of nodes to `ui-engine`.
 - [x] Draw glyphs with `Scene::draw_glyphs` (system fonts via `fontique`)
 - [x] Properties: `fontFamily`, `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `color`
 - [x] Text style inheritance through nested `<text>`
-- [ ] Paragraph layout cache keyed by (text, style, max width)
-- [ ] Loading bundled fonts (an `@font-face` equivalent in the protocol)
-- [ ] Emoji / font fallback / BiDi / CJK
-- [ ] Text selection and caret (groundwork for `<input>`)
+- [x] Paragraph layout cache keyed by (text, style, max width)
+- [x] Loading bundled fonts (an `@font-face` equivalent in the protocol)
+- [x] Emoji / font fallback / BiDi / CJK
+- [x] Text selection and caret (groundwork for `<input>`)
 
 **Exit criterion:** the counter shows "Clicks: N" with crisp glyphs on HiDPI screens and layout matches measurement.
+
+**Status:** ✅ complete (2026-12-08). Every item is done. `--render-png` frames at 2× show
+crisp glyphs, and `text_tests.rs` checks with the Inter fixture that each paragraph's box is
+its measured size rounded up to whole px, with every line inside it.
 
 ---
 

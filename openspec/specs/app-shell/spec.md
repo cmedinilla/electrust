@@ -79,11 +79,17 @@ SHALL be ignored.
 When the pointer moves, the shell SHALL bring layout up to date and hit-test for
 `pointerEnter` listeners. When the hovered node changes, it SHALL dispatch
 `pointerLeave` to the previous node (if it listens for it) and `pointerEnter` to the new
-one. When the pointer leaves the window, it SHALL dispatch `pointerLeave` to the hovered node.
+one. When the pointer leaves the window, it SHALL dispatch `pointerLeave` to the hovered
+node. While a selection drag is in progress, the hovered node SHALL NOT change; it SHALL
+be updated from the pointer position when the drag ends.
 
 #### Scenario: Moving between buttons
 - **WHEN** the pointer moves from button A to button B
 - **THEN** A receives `pointerLeave` and B receives `pointerEnter`
+
+#### Scenario: Drag ends over another button
+- **WHEN** a selection drag that started in a paragraph is released over a button with `onPointerEnter`
+- **THEN** the button receives `pointerEnter` after the release
 
 ### Requirement: Per-window input
 
@@ -202,3 +208,57 @@ offset.
 #### Scenario: No change, no event
 - **WHEN** the user scrolls up over a container already at offset (0, 0)
 - **THEN** no `scroll` event is sent
+
+### Requirement: Bundled font loading
+
+On a font registration, the binary SHALL read `src` relative to the directory that
+contains the loaded bundle and register the font under the descriptor's family, weight
+and style. The font SHALL apply to every open window and every window opened later, in
+windowed and in `--headless` mode alike.
+
+#### Scenario: Font next to the bundle
+- **WHEN** the bundle at `dist/app.js` registers `{ family: "Inter", src: "fonts/Inter.ttf" }`
+- **THEN** `dist/fonts/Inter.ttf` is read and paragraphs with `fontFamily: "Inter"` in any window are shaped with it
+
+#### Scenario: Window opened after registration
+- **WHEN** a font is registered and a secondary window is opened afterwards
+- **THEN** that window's paragraphs can use the registered family
+
+### Requirement: Font loading errors are not fatal
+
+When a registered font file is missing, unreadable, or not a TrueType, OpenType or
+font collection file, the binary SHALL log an error naming the family and the resolved
+path and SHALL keep running, with text resolved as if the family were not registered.
+
+#### Scenario: Missing file
+- **WHEN** the app registers `{ family: "Brand", src: "fonts/missing.ttf" }` and that file does not exist
+- **THEN** an error mentioning `Brand` and the path is logged, and the UI is laid out and painted with fallback fonts
+
+#### Scenario: Not a font
+- **WHEN** `src` points to a WOFF2 file or a text file
+- **THEN** an error is logged and the app keeps running
+
+### Requirement: Selection input
+
+The shell SHALL turn primary pointer input into selection changes for the window it came
+from, alongside the normal pointer events. Two primary presses within 500 ms and 4
+logical pixels of each other SHALL count as a double click. Shift SHALL be read from the
+window's current modifier state.
+
+#### Scenario: Selecting while a button listens
+- **WHEN** a selectable paragraph sits inside a `box` with `onClick`, and the user presses, drags and releases over the paragraph
+- **THEN** the selection follows the drag and `pointerDown`, `pointerUp` and `click` are still dispatched to the `box`
+
+#### Scenario: Slow second click
+- **WHEN** two presses on a word are 800 ms apart
+- **THEN** the second press places a collapsed selection instead of selecting the word
+
+### Requirement: Selection drag captures the pointer
+
+While a selection drag is in progress, pointer moves SHALL update that selection even
+outside the paragraph and outside scroll containers, SHALL NOT scroll, and the drag SHALL
+end on primary release or when the pointer leaves the window.
+
+#### Scenario: Drag over another button
+- **WHEN** the user drags a selection over a button that has `onPointerEnter`
+- **THEN** the button receives no `pointerEnter` until the drag ends

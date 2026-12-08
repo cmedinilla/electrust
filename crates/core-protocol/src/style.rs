@@ -498,6 +498,21 @@ pub struct Style {
     /// Paragraph-level: only read on the paragraph root.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_align: Option<TextAlign>,
+    /// Paragraph-level base direction, inherited (resolved from the paragraph root).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// BCP 47 language of the text, inherited per span.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<LanguageTag>,
+    /// Whether a paragraph can be selected; inherited, read on the paragraph root.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_select: Option<UserSelect>,
+    /// Selection highlight color; inherited (default `#3390ff66`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_color: Option<Color>,
+    /// Caret color for a collapsed selection; inherited. Unset means no caret.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caret_color: Option<Color>,
 }
 
 impl Style {
@@ -535,6 +550,8 @@ impl Style {
             || self.font_style != other.font_style
             || self.line_height != other.line_height
             || self.letter_spacing != other.letter_spacing
+            || self.direction != other.direction
+            || self.lang != other.lang
     }
 }
 
@@ -648,6 +665,65 @@ pub enum TextAlign {
     Center,
 }
 
+/// Whether the text of a paragraph can be selected with the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UserSelect {
+    #[default]
+    None,
+    Text,
+}
+
+/// Base direction of a paragraph. `Auto` takes it from the first strong character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Direction {
+    Ltr,
+    Rtl,
+    #[default]
+    Auto,
+}
+
+/// A structurally valid BCP 47 language tag (`"ja"`, `"zh-Hant-TW"`): subtags of 1 to 8
+/// ASCII letters or digits separated by `-`, the first made of letters only. Whether the
+/// tag names a real language is left to the text engine.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct LanguageTag(String);
+
+impl LanguageTag {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("invalid lang {0:?}: expected a BCP 47 language tag such as \"en\" or \"zh-Hant\"")]
+pub struct LanguageTagParseError(String);
+
+impl TryFrom<String> for LanguageTag {
+    type Error = LanguageTagParseError;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        let subtag_ok =
+            |t: &str| (1..=8).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_alphanumeric());
+        let mut subtags = s.split('-');
+        let first_ok = subtags
+            .next()
+            .is_some_and(|t| subtag_ok(t) && t.bytes().all(|b| b.is_ascii_alphabetic()));
+        if first_ok && subtags.all(subtag_ok) {
+            Ok(Self(s))
+        } else {
+            Err(LanguageTagParseError(s))
+        }
+    }
+}
+
+impl From<LanguageTag> for String {
+    fn from(tag: LanguageTag) -> Self {
+        tag.0
+    }
+}
+
 /// A strictly positive line height in logical px.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "f32", into = "f32")]
@@ -684,6 +760,83 @@ impl From<LineHeight> for f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_styles() {
+        let s =
+            style(r##"{"userSelect":"text","selectionColor":"#ffcc0080","caretColor":"#000"}"##)
+                .unwrap();
+        assert_eq!(s.user_select, Some(UserSelect::Text));
+        assert_eq!(s.selection_color, Some(Color::rgba(0xff, 0xcc, 0, 0x80)));
+        assert_eq!(s.caret_color, Some(Color::BLACK));
+        assert_eq!(
+            style(r#"{"userSelect":"none"}"#).unwrap().user_select,
+            Some(UserSelect::None)
+        );
+        assert!(style(r#"{"userSelect":"all"}"#).is_err());
+        assert!(style(r#"{"caretColor":"black"}"#).is_err());
+        assert!(
+            !Style::default().text_shaping_differs(&s),
+            "selection styles do not re-shape"
+        );
+    }
+
+    #[test]
+    fn direction_and_language() {
+        let s = style(r#"{"direction":"rtl","lang":"ar"}"#).unwrap();
+        assert_eq!(s.direction, Some(Direction::Rtl));
+        assert_eq!(s.lang.as_ref().map(LanguageTag::as_str), Some("ar"));
+        assert_eq!(
+            serde_json::to_string(&s).unwrap(),
+            r#"{"direction":"rtl","lang":"ar"}"#
+        );
+        for value in ["ltr", "auto"] {
+            assert!(
+                style(&format!(r#"{{"direction":"{value}"}}"#)).is_ok(),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn region_and_script_subtags() {
+        let s = style(r#"{"lang":"zh-Hant-TW"}"#).unwrap();
+        assert_eq!(s.lang.as_ref().map(LanguageTag::as_str), Some("zh-Hant-TW"));
+    }
+
+    #[test]
+    fn malformed_language() {
+        for tag in [
+            "en_US",
+            "",
+            "-en",
+            "en-",
+            "1en",
+            "en--US",
+            "toolongtag",
+            "ja-\u{e9}",
+        ] {
+            let err = style(&format!(r#"{{"lang":"{tag}"}}"#)).unwrap_err();
+            assert!(err.to_string().contains("lang"), "{tag}: {err}");
+        }
+    }
+
+    #[test]
+    fn unsupported_direction() {
+        assert!(style(r#"{"direction":"ttb"}"#).is_err());
+    }
+
+    #[test]
+    fn direction_and_lang_require_reshaping() {
+        let base = Style::default();
+        let rtl = Style {
+            direction: Some(Direction::Rtl),
+            ..Style::default()
+        };
+        assert!(base.text_shaping_differs(&rtl));
+        let ja = style(r#"{"lang":"ja"}"#).unwrap();
+        assert!(base.text_shaping_differs(&ja));
+    }
 
     fn style(json: &str) -> Result<Style, serde_json::Error> {
         serde_json::from_str(json)

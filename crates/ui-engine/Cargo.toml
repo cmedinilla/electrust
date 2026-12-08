@@ -10,6 +10,7 @@ license.workspace = true
 core-protocol.workspace = true
 taffy.workspace = true
 parley.workspace = true
+skrifa.workspace = true
 vello.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

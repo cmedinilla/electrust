@@ -26,7 +26,7 @@ window. Empty batches SHALL be ignored.
 ### Requirement: Draining batches
 
 The host SHALL be able to take every pending host message (window batches, window open
-and close requests), oldest first, leaving the queue empty.
+and close requests, and font registrations), oldest first, leaving the queue empty.
 
 #### Scenario: Drain
 - **WHEN** JS opens window 1 and then commits a batch for it, and the host drains the queue
@@ -188,3 +188,17 @@ The extension's JavaScript sources SHALL be 7-bit ASCII.
 #### Scenario: Non-ASCII character
 - **WHEN** `bootstrap.js` contains a non-ASCII character, even in a comment
 - **THEN** deno_core panics at startup in debug builds, so the change must not be merged
+
+### Requirement: Font registration op
+
+The runtime SHALL expose `op_register_font(face)`, which queues a font registration in
+the same ordered queue as batches and window requests. A descriptor that fails to decode
+SHALL make the op throw in JS and queue nothing.
+
+#### Scenario: Font before the first commit
+- **WHEN** JS calls `op_register_font` and then commits a batch for window 0
+- **THEN** draining the queue returns the font registration before the batch
+
+#### Scenario: Invalid descriptor
+- **WHEN** JS calls `op_register_font({ family: "Inter", src: "../x.ttf" })`
+- **THEN** the call throws and the queue stays empty

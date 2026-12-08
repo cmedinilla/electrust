@@ -110,9 +110,10 @@ The style SHALL support these layout properties: `width`, `height`, `minWidth`,
 
 The style SHALL support the paint properties `backgroundColor`, `backgroundImage`,
 `borderRadius`, `borderTopLeftRadius`, `borderTopRightRadius`, `borderBottomRightRadius`,
-`borderBottomLeftRadius`, `borderWidth`, `borderColor`, `boxShadow`, `opacity` and
-`overflow`, and the text properties `color`, `fontSize`, `fontFamily`, `fontWeight`,
-`fontStyle`, `lineHeight`, `letterSpacing` and `textAlign`.
+`borderBottomLeftRadius`, `borderWidth`, `borderColor`, `boxShadow`, `opacity`,
+`overflow`, `selectionColor` and `caretColor`, and the text properties `color`,
+`fontSize`, `fontFamily`, `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`,
+`textAlign`, `direction`, `lang` and `userSelect`.
 
 #### Scenario: Border
 - **WHEN** a style has `"borderWidth": 1, "borderColor": "#e3e6eb"`
@@ -130,6 +131,14 @@ The style SHALL support the paint properties `backgroundColor`, `backgroundImage
 - **WHEN** a style has `"overflow": "scroll"`
 - **THEN** it decodes to scrolling overflow; the accepted values are `visible`, `hidden` and `scroll`, and any other value fails decoding like other invalid enum values
 
+#### Scenario: Direction and language
+- **WHEN** a style has `"direction": "rtl", "lang": "ar"`
+- **THEN** both fields decode and are available to the text engine
+
+#### Scenario: Selection styles
+- **WHEN** a style has `"userSelect": "text", "selectionColor": "#ffcc0080", "caretColor": "#000000"`
+- **THEN** every field decodes; `userSelect` accepts only `"none"` and `"text"`, and the colors accept the same forms as `color`
+
 ### Requirement: Unknown style properties
 
 Style properties that the protocol does not define SHALL be ignored, not rejected.
@@ -141,11 +150,11 @@ Style properties that the protocol does not define SHALL be ignored, not rejecte
 ### Requirement: UI events
 
 Native-to-JS events SHALL carry `window` (the window id), `target` (node id), `kind`
-(`click`, `pointerDown`, `pointerUp`, `pointerEnter`, `pointerLeave`, `scroll`), `x` and
-`y` in logical pixels relative to that window, and an optional `button` (`primary`,
-`secondary`, `auxiliary`). A `scroll` event SHALL also carry `scrollX` and `scrollY`, the
-target's new scroll offset; its `x` and `y` SHALL be the pointer position when input
-caused it, and 0 otherwise.
+(`click`, `pointerDown`, `pointerUp`, `pointerEnter`, `pointerLeave`, `scroll`,
+`selectionChange`), `x` and `y` in logical pixels relative to that window, and an
+optional `button` (`primary`, `secondary`, `auxiliary`). A `scroll` event SHALL also
+carry `scrollX` and `scrollY`, the target's new scroll offset; its `x` and `y` SHALL be
+the pointer position when input caused it, and 0 otherwise.
 
 #### Scenario: Serializing a click
 - **WHEN** Rust serializes a primary click on node 4 at (1, 2) in the main window
@@ -485,3 +494,78 @@ style.
 #### Scenario: String round trip
 - **WHEN** `"boxShadow": "0 2px 8px #0003"` is decoded and serialized
 - **THEN** the output's `boxShadow` is an array with one object whose `offsetX` is 0, `offsetY` 2, `blur` 8, `spread` 0, `color` `"#00000033"` and `inset` false, and decoding it again gives an equal style
+
+### Requirement: Font face descriptors
+
+A font face descriptor SHALL have a required non-empty `family` string, a required `src`
+string, an optional `weight` (the same values as `fontWeight`) and an optional `style`
+(`"normal"` or `"italic"`). `src` SHALL be a relative path with `/` separators. A
+descriptor whose `src` is empty, absolute, or contains a `..` segment SHALL fail to
+decode.
+
+#### Scenario: Minimal descriptor
+- **WHEN** a descriptor `{ "family": "Inter", "src": "fonts/Inter-Regular.ttf" }` is decoded
+- **THEN** it decodes with family `Inter`, that path, and no weight or style override
+
+#### Scenario: Weight and style override
+- **WHEN** a descriptor has `"weight": "bold", "style": "italic"`
+- **THEN** it decodes with weight 700 and the italic style
+
+#### Scenario: Path outside the bundle
+- **WHEN** a descriptor has `"src": "../secrets/font.ttf"` or `"src": "/usr/share/fonts/a.ttf"`
+- **THEN** decoding fails
+
+#### Scenario: Empty family
+- **WHEN** a descriptor has `"family": ""`
+- **THEN** decoding fails
+
+### Requirement: Direction and language values
+
+`direction` SHALL accept `"ltr"`, `"rtl"` and `"auto"`. `lang` SHALL be a BCP 47 language
+tag: one or more subtags of 1 to 8 ASCII letters or digits, separated by `-`, the first
+made of letters only. Other values SHALL make the command fail to decode.
+
+#### Scenario: Region and script subtags
+- **WHEN** a style has `"lang": "zh-Hant-TW"`
+- **THEN** it decodes with that tag
+
+#### Scenario: Malformed language
+- **WHEN** a style has `"lang": "en_US"` or `"lang": ""`
+- **THEN** deserialization fails
+
+#### Scenario: Unsupported direction
+- **WHEN** a style has `"direction": "ttb"`
+- **THEN** deserialization fails
+
+### Requirement: Selection change event fields
+
+A `selectionChange` event SHALL carry `selectionStart` and `selectionEnd` (UTF-16
+offsets) when its target has a selection, and neither field when the selection was
+cleared.
+
+#### Scenario: Serializing a selection change
+- **WHEN** Rust serializes a selection of offsets 6 to 11 in node 7 of the main window, caused by the pointer at (40, 12)
+- **THEN** the JSON is `{"window":0,"target":7,"kind":"selectionChange","x":40.0,"y":12.0,"selectionStart":6,"selectionEnd":11}`
+
+#### Scenario: Serializing a cleared selection
+- **WHEN** Rust serializes the clearing of node 7's selection
+- **THEN** the JSON has `"kind":"selectionChange"` and no `selectionStart` or `selectionEnd` field
+
+### Requirement: Set selection command
+
+`setSelection` SHALL carry `id` and optional non-negative integer `start` and `end`
+(UTF-16 offsets). With both present it SHALL ask to select that range in the paragraph
+rooted at `id`; with both missing it SHALL ask to clear that paragraph's selection. A
+command with only one of them SHALL fail to decode.
+
+#### Scenario: Select a range
+- **WHEN** a batch contains `{ "op": "setSelection", "id": 7, "start": 0, "end": 5 }`
+- **THEN** it decodes to a selection request for node 7 from 0 to 5
+
+#### Scenario: Clear
+- **WHEN** a batch contains `{ "op": "setSelection", "id": 7 }`
+- **THEN** it decodes to a clear request for node 7
+
+#### Scenario: Half a range
+- **WHEN** a batch contains `{ "op": "setSelection", "id": 7, "start": 2 }`
+- **THEN** deserialization fails

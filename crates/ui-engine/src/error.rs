@@ -12,6 +12,8 @@ pub enum EngineError {
     NotText(NodeId),
     #[error("the root node cannot be {0}")]
     RootMutation(&'static str),
+    #[error("font for family {family:?} is not a TrueType, OpenType or font collection file")]
+    InvalidFont { family: String },
     #[error("layout error: {0}")]
     Layout(#[from] taffy::TaffyError),
 }

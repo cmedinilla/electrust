@@ -7,6 +7,8 @@
  * createRoot().render(<App />);                                    // main window
  * createRoot({ window: { title: "Details" } }).render(<Details />); // a new window
  * scrollTo(listRef.current, { y: 0 });                             // imperative scrolling
+ * setSelection(textRef.current, { start: 0, end: 5 });              // imperative selection
+ * registerFont({ family: "Inter", src: "fonts/Inter.ttf" });       // a bundled font
  * ```
  */
 import type { ReactNode } from "react";
@@ -16,8 +18,13 @@ import { ConcurrentRoot } from "react-reconciler/constants.js";
 import { type NativeBridge, nativeBridge } from "./bridge.ts";
 import { type Container, HANDLER_PROP, hostConfig } from "./host-config.ts";
 
-export { scrollTo, type ScrollToOptions } from "./host-config.ts";
-import type { UiEvent, WindowEvent, WindowId, WindowOptions } from "./protocol.ts";
+export {
+  scrollTo,
+  setSelection,
+  type ScrollToOptions,
+  type SelectionRange,
+} from "./host-config.ts";
+import type { FontFace, UiEvent, WindowEvent, WindowId, WindowOptions } from "./protocol.ts";
 import { MAIN_WINDOW_ID, ROOT_NODE_ID } from "./protocol.ts";
 
 export type * from "./protocol.ts";
@@ -25,6 +32,21 @@ export type { BoxProps, TextProps, ElectrustEventHandler } from "./jsx.ts";
 export type { NativeBridge } from "./bridge.ts";
 
 const reconciler = Reconciler(hostConfig);
+
+export interface RegisterFontOptions {
+  /** Override the native bridge (tests). */
+  bridge?: NativeBridge;
+}
+
+/**
+ * Registers a font file shipped next to the bundle, for every window. Call it before
+ * `createRoot().render(...)` so the first layout already uses it. `face.src` is relative
+ * to the bundle's directory. An invalid descriptor throws; a file that cannot be loaded
+ * is logged natively and text falls back to other fonts.
+ */
+export function registerFont(face: FontFace, options: RegisterFontOptions = {}): void {
+  (options.bridge ?? nativeBridge).registerFont(face);
+}
 
 export interface Root {
   render(element: ReactNode): void;
@@ -71,8 +93,8 @@ export function createRoot(options: CreateRootOptions = {}): Root {
     pending: [],
     instances: new Map(),
     created: [],
-    pendingScrolls: [],
-    scrollFlushScheduled: false,
+    pendingImperative: [],
+    imperativeFlushScheduled: false,
   };
 
   const fiberRoot = reconciler.createContainer(

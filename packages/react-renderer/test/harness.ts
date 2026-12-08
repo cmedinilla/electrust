@@ -5,6 +5,7 @@
  */
 import type { NativeBridge } from "../src/bridge.ts";
 import type {
+  FontFace,
   NodeId,
   UiCommand,
   UiEvent,
@@ -108,6 +109,9 @@ export class FakeBridge implements NativeBridge {
   /** Every commit, with its window, in order. */
   readonly commits: Array<{ window: WindowId; batch: UiCommand[] }> = [];
   readonly windowRequests: WindowRequest[] = [];
+  readonly fonts: FontFace[] = [];
+  /** Every bridge call that sends something native, in order. */
+  readonly calls: Array<"commit" | "openWindow" | "closeWindow" | "registerFont"> = [];
   readonly models = new Map<WindowId, SceneModel>([[MAIN_WINDOW_ID, new SceneModel()]]);
   /** Commits for windows that do not exist (never opened or already closed). */
   readonly unknownWindowCommits: WindowId[] = [];
@@ -115,6 +119,7 @@ export class FakeBridge implements NativeBridge {
   private windowListeners = new Set<(event: WindowEvent) => void>();
 
   commit(window: WindowId, batch: UiCommand[]): void {
+    this.calls.push("commit");
     this.commits.push({ window, batch });
     const model = this.models.get(window);
     if (!model) {
@@ -125,13 +130,20 @@ export class FakeBridge implements NativeBridge {
   }
 
   openWindow(id: WindowId, options: WindowOptions): void {
+    this.calls.push("openWindow");
     this.windowRequests.push({ op: "open", id, options });
     this.models.set(id, new SceneModel());
   }
 
   closeWindow(id: WindowId): void {
+    this.calls.push("closeWindow");
     this.windowRequests.push({ op: "close", id });
     this.models.delete(id);
+  }
+
+  registerFont(face: FontFace): void {
+    this.calls.push("registerFont");
+    this.fonts.push(face);
   }
 
   onEvent(listener: (event: UiEvent) => void): () => void {

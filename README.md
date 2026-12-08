@@ -139,6 +139,25 @@ The CSS strings accept hex colors only (no `rgba()` or names), px or unitless le
 percentages, angles in `deg`, `rad`, `grad` or `turn`, and for radial gradients a shape,
 a size keyword and `at <position>`. Gradients are laid out in the node's border box.
 
+### Bundled fonts
+
+Ship font files with the app and register them before rendering, like `@font-face`:
+
+```tsx
+import { createRoot, registerFont } from "@electrust/react-renderer";
+
+// packages/app-ui/public/fonts/Inter-SemiBold.ttf is copied to dist/fonts/ by the build.
+registerFont({ family: "Inter", src: "fonts/Inter-SemiBold.ttf", weight: 600 });
+createRoot().render(<App />); // then: style={{ fontFamily: "Inter, system-ui" }}
+```
+
+`src` is relative to the bundle's directory (`dist/`); absolute paths and `..` throw.
+`weight` and `style` are optional and override what the file declares. TrueType,
+OpenType and collections (`.ttf`, `.otf`, `.ttc`) are supported; WOFF/WOFF2 are not. A
+registered family wins over an installed font with the same name, and applies to every
+window. A missing or unreadable file is logged as an error and text falls back to other
+fonts: it never stops the app.
+
 There is no DOM: `<div>` and browser APIs fail to compile.
 
 ## Contributing

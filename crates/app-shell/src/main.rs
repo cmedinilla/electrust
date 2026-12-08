@@ -11,6 +11,7 @@
 //!   deno_core's timers/async ops when the window loop yields to it.
 
 mod app;
+mod fonts;
 mod gpu;
 mod headless;
 mod offscreen;
@@ -23,6 +24,7 @@ use tracing_subscriber::EnvFilter;
 use winit::event_loop::EventLoop;
 
 use crate::app::App;
+use crate::fonts::FontStore;
 
 /// Default location of the Vite production bundle, relative to the repo root.
 const DEFAULT_BUNDLE: &str = "packages/app-ui/dist/app.js";
@@ -77,13 +79,14 @@ fn main() -> anyhow::Result<()> {
             )
         })?;
     tracing::info!("loaded JS bundle {}", bundle.display());
+    let fonts = FontStore::new(FontStore::root_of(&bundle));
 
     if headless {
-        return headless::run(&tokio, &mut runtime, render_png.as_deref());
+        return headless::run(&tokio, &mut runtime, fonts, render_png.as_deref());
     }
 
     let event_loop = EventLoop::new().context("failed to create the event loop")?;
-    let mut app = App::new(tokio, runtime);
+    let mut app = App::new(tokio, runtime, fonts);
     event_loop.run_app(&mut app)?;
     app.into_result()
 }

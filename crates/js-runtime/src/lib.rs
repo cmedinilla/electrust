@@ -3,7 +3,7 @@
 //! Hosts the React application inside an embedded V8 isolate (`deno_core`).
 //!
 //! * Registers the `electrust_ui` extension: `op_commit_ui_batch` (one call per React
-//!   commit), `op_open_window` / `op_close_window`, plus a tiny bootstrap that provides
+//!   commit), `op_open_window` / `op_close_window`, `op_register_font`, plus a tiny bootstrap that provides
 //!   `console`, timers and the event bridge (`globalThis.__electrust`).
 //! * Loads the Vite-built ES module bundle. Stack traces are mapped through the
 //!   bundle's external source map (`app.js.map`) when it is present (see `loader.rs`).
@@ -21,7 +21,7 @@ use std::rc::Rc;
 use std::task::{Context, Poll};
 
 use anyhow::Context as _;
-use core_protocol::{UiBatch, UiEvent, WindowEvent, WindowId, WindowOptions};
+use core_protocol::{FontFace, UiBatch, UiEvent, WindowEvent, WindowId, WindowOptions};
 use deno_core::{JsRuntime, ModuleSpecifier, PollEventLoopOptions, RuntimeOptions};
 
 pub use ops::electrust_ui;
@@ -40,6 +40,10 @@ pub enum HostMessage {
     },
     CloseWindow {
         id: WindowId,
+    },
+    /// An app-wide font file to load (relative to the bundle directory).
+    RegisterFont {
+        face: FontFace,
     },
 }
 
@@ -284,6 +288,41 @@ mod tests {
         );
         assert!(matches!(messages[1], HostMessage::Batch { window: 1, .. }));
         assert_eq!(messages[2], HostMessage::CloseWindow { id: 1 });
+        assert!(rt.messages().drain().is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn font_registration_drains_before_the_first_commit() {
+        let rt = runtime_with(
+            r#"
+            Deno.core.ops.op_register_font({ family: "Inter", src: "fonts/Inter.ttf", weight: 600 });
+            Deno.core.ops.op_commit_ui_batch(0, [{ op: "createNode", id: 1, kind: "text" }]);
+        "#,
+        )
+        .await;
+        let messages = rt.messages().drain();
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        let HostMessage::RegisterFont { face } = &messages[0] else {
+            panic!("expected the font first, got {messages:?}");
+        };
+        assert_eq!(face.family, "Inter");
+        assert_eq!(face.src, "fonts/Inter.ttf");
+        assert_eq!(face.weight, core_protocol::FontWeight::new(600));
+        assert!(matches!(messages[1], HostMessage::Batch { window: 0, .. }));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn invalid_font_descriptor_throws_and_queues_nothing() {
+        let rt = runtime_with(
+            r#"
+            for (const face of [{ family: "Inter", src: "../x.ttf" }, { family: "", src: "a.ttf" }]) {
+                let threw = false;
+                try { Deno.core.ops.op_register_font(face); } catch { threw = true; }
+                if (!threw) throw new Error("invalid descriptor did not throw: " + JSON.stringify(face));
+            }
+        "#,
+        )
+        .await;
         assert!(rt.messages().drain().is_empty());
     }
 

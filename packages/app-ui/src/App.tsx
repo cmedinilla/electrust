@@ -47,7 +47,9 @@ export function App() {
           boxShadow: cardShadow,
         }}
       >
-        <text style={{ fontSize: 22, color: theme.text }}>Electrust counter</text>
+        <text style={{ fontSize: 22, fontFamily: "Inter, system-ui", fontWeight: 600, color: theme.text }}>
+          Electrust counter
+        </text>
         <text style={{ fontSize: 14, color: theme.muted }}>Clicks: {count}</text>
 
         <box

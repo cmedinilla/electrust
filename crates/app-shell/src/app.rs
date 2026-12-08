@@ -24,6 +24,7 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::{Window, WindowId as NativeId};
 
+use crate::fonts::FontStore;
 use crate::gpu::{Frame, Gpu, WindowSurface};
 use crate::scroll::{scroll_events, wheel_delta};
 
@@ -50,10 +51,13 @@ struct WindowState {
 }
 
 impl WindowState {
-    fn new(options: WindowOptions) -> Self {
+    /// A window whose tree already has every font loaded so far.
+    fn new(options: WindowOptions, fonts: &FontStore) -> Self {
+        let mut tree = SceneTree::new();
+        fonts.apply_to(&mut tree);
         Self {
             options,
-            tree: SceneTree::new(),
+            tree,
             scene: Scene::new(),
             native: None,
             cursor: None,
@@ -89,18 +93,23 @@ pub struct App {
     runtime: UiRuntime,
     gpu: Option<Gpu>,
     windows: HashMap<WindowId, WindowState>,
+    fonts: FontStore,
     by_native: HashMap<NativeId, WindowId>,
     dump_tree: bool,
     fatal: Option<anyhow::Error>,
 }
 
 impl App {
-    pub fn new(tokio: tokio::runtime::Runtime, runtime: UiRuntime) -> Self {
+    pub fn new(tokio: tokio::runtime::Runtime, runtime: UiRuntime, fonts: FontStore) -> Self {
         Self {
             tokio,
             runtime,
             gpu: None,
-            windows: HashMap::from([(MAIN_WINDOW_ID, WindowState::new(WindowOptions::default()))]),
+            windows: HashMap::from([(
+                MAIN_WINDOW_ID,
+                WindowState::new(WindowOptions::default(), &fonts),
+            )]),
+            fonts,
             by_native: HashMap::new(),
             dump_tree: std::env::var_os("ELECTRUST_DUMP_TREE").is_some(),
             fatal: None,
@@ -129,7 +138,8 @@ impl App {
 
     /// Applies what JS sent, in order: batches go to their window's tree, open
     /// requests create a tree at once (the native window follows in
-    /// [`Self::open_pending_windows`]), close requests drop the window.
+    /// [`Self::open_pending_windows`]), close requests drop the window, and fonts are
+    /// loaded for every window.
     fn sync(&mut self) {
         for message in self.runtime.messages().drain() {
             match message {
@@ -145,9 +155,13 @@ impl App {
                         tracing::warn!("ignoring a second open request for window {id}");
                     }
                     Entry::Vacant(slot) => {
-                        slot.insert(WindowState::new(options));
+                        slot.insert(WindowState::new(options, &self.fonts));
                     }
                 },
+                HostMessage::RegisterFont { face } => {
+                    let trees = self.windows.values_mut().map(|state| &mut state.tree);
+                    self.fonts.register(face, trees);
+                }
                 HostMessage::CloseWindow { id } if id == MAIN_WINDOW_ID => {
                     tracing::warn!("ignoring a close request for the main window");
                 }

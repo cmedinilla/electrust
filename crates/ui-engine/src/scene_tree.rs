@@ -19,7 +19,7 @@ use taffy::prelude::*;
 use crate::EngineError;
 use crate::layout::{LayoutRect, Viewport, to_taffy};
 use crate::text::{
-    DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, FontSource, Paragraph,
+    DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, FontData, FontSource, Paragraph,
     ParagraphSource, SpanStyle, TextEngine,
 };
 
@@ -490,6 +490,34 @@ impl SceneTree {
             .and_then(|n| n.parent)
             .and_then(|p| self.kind_of(p))
             == Some(NodeKind::Text)
+    }
+
+    /// Registers a font file under `face.family` for this tree's text. Every paragraph
+    /// is re-shaped on the next layout, so text shaped with a fallback picks it up.
+    pub fn register_font(
+        &mut self,
+        data: &FontData,
+        face: &core_protocol::FontFace,
+    ) -> Result<(), EngineError> {
+        if self.text.register_font(data, face) == 0 {
+            return Err(EngineError::InvalidFont {
+                family: face.family.clone(),
+            });
+        }
+        let roots: Vec<NodeId> = self
+            .nodes
+            .keys()
+            .copied()
+            .filter(|&id| self.is_paragraph_root(id))
+            .collect();
+        self.dirty_paragraphs.extend(roots);
+        self.layout_dirty = true;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn first_system_family(&mut self) -> Option<String> {
+        self.text.first_system_family()
     }
 
     /// Whether `id` is a paragraph root: a `text` or `rawText` with no `text` parent.

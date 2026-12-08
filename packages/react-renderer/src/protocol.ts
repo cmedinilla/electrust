@@ -22,6 +22,21 @@ export interface WindowOptions {
   height?: number;
 }
 
+/**
+ * A font file shipped with the app (an `@font-face` equivalent), registered app-wide.
+ * `src` is relative to the bundle's directory (`dist/`): `/`-separated, no `..`, not
+ * absolute. Supported formats: `.ttf`, `.otf`, `.ttc`.
+ */
+export interface FontFace {
+  /** The name `fontFamily` matches. Must not be empty. */
+  family: string;
+  src: string;
+  /** Overrides the weight read from the file. */
+  weight?: FontWeight;
+  /** Overrides the style read from the file. */
+  style?: "normal" | "italic";
+}
+
 /** Native -> JS window-level event. `closed`: the native side closed the window. */
 export interface WindowEvent {
   window: WindowId;

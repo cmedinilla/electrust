@@ -18,6 +18,7 @@ use core_protocol::{
 use js_runtime::{HostMessage, JsLoopState, UiRuntime};
 use ui_engine::{SceneTree, Viewport};
 
+use crate::fonts::FontStore;
 use crate::offscreen::Offscreen;
 use crate::scroll::{LINE_HEIGHT, scroll_events};
 
@@ -31,9 +32,11 @@ struct VirtualWindow {
 }
 
 impl VirtualWindow {
-    fn new(options: &WindowOptions) -> Self {
+    fn new(options: &WindowOptions, fonts: &FontStore) -> Self {
+        let mut tree = SceneTree::new();
+        fonts.apply_to(&mut tree);
         Self {
-            tree: SceneTree::new(),
+            tree,
             viewport: Viewport {
                 width: options.width,
                 height: options.height,
@@ -42,17 +45,37 @@ impl VirtualWindow {
     }
 }
 
-type Windows = BTreeMap<WindowId, VirtualWindow>;
+/// Every virtual window, plus the fonts loaded so far (applied to windows opened later).
+/// Derefs to the window map.
+struct Windows {
+    trees: BTreeMap<WindowId, VirtualWindow>,
+    fonts: FontStore,
+}
+
+impl std::ops::Deref for Windows {
+    type Target = BTreeMap<WindowId, VirtualWindow>;
+    fn deref(&self) -> &Self::Target {
+        &self.trees
+    }
+}
+
+impl std::ops::DerefMut for Windows {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.trees
+    }
+}
 
 pub fn run(
     tokio: &tokio::runtime::Runtime,
     runtime: &mut UiRuntime,
+    fonts: FontStore,
     render_png: Option<&Path>,
 ) -> anyhow::Result<()> {
-    let mut windows = Windows::from([(
-        MAIN_WINDOW_ID,
-        VirtualWindow::new(&WindowOptions::default()),
-    )]);
+    let main_window = VirtualWindow::new(&WindowOptions::default(), &fonts);
+    let mut windows = Windows {
+        trees: BTreeMap::from([(MAIN_WINDOW_ID, main_window)]),
+        fonts,
+    };
     let main_viewport = windows[&MAIN_WINDOW_ID].viewport;
     let mut offscreen = render_png
         .map(|dir| Offscreen::new(dir, main_viewport, PNG_SCALE))
@@ -99,7 +122,7 @@ pub fn run(
         .context("clicking Details did not open a window with testID=\"details-count\"")?;
     println!("== details window {id} ==\n{}", window.tree.debug_dump());
 
-    for (id, window) in &windows {
+    for (id, window) in windows.iter() {
         let detached = window.tree.detached_count();
         if detached > 0 {
             bail!(
@@ -292,11 +315,18 @@ fn pump(
                 }
             }
             HostMessage::OpenWindow { id, options } => {
-                if let Entry::Vacant(slot) = windows.entry(id) {
+                if let Entry::Vacant(slot) = windows.trees.entry(id) {
                     println!("opened window {id}: {options:?}");
-                    slot.insert(VirtualWindow::new(&options));
+                    slot.insert(VirtualWindow::new(&options, &windows.fonts));
                 } else {
                     tracing::warn!("ignoring a second open request for window {id}");
+                }
+            }
+            HostMessage::RegisterFont { face } => {
+                let family = face.family.clone();
+                let trees = windows.trees.values_mut().map(|w| &mut w.tree);
+                if windows.fonts.register(face, trees) {
+                    println!("loaded font {family:?}");
                 }
             }
             HostMessage::CloseWindow { id } => {

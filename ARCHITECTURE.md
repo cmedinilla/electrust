@@ -254,6 +254,20 @@ should gain a step for it. Subtrees are not cached as a whole: that would copy e
 encoding once per ancestor, and composition is already a plain memcpy per node.
 `paint_encodes()` counts fragment encodings for tests and diagnostics.
 
+**ADR-014: bundled fonts.** `registerFont(face)` crosses the bridge through its own op,
+`op_register_font`, not as a `UiCommand`: fonts are app-wide, while batches belong to one
+window and to React commits. It goes through the same ordered `HostQueue`, so fonts
+registered before `render()` are loaded before the first batch is applied. `core-protocol`
+rejects descriptors whose `src` is absolute or contains `..`. File I/O stays in
+`app-shell` (`fonts.rs`): `src` is resolved against the bundle's directory and read
+synchronously when the queue is drained (fonts are small, local and registered at
+startup). The bytes are wrapped once in `ui_engine::FontData` (an `Arc`-backed blob) and
+registered in every window's fontique collection, and in windows opened later, without
+copying. fontique looks up registered families before system ones, so a registered
+family shadows an installed font of the same name. Registering marks every paragraph
+dirty, so text shaped earlier with a fallback is re-shaped. Load errors are logged, never
+fatal, in line with invariant 8.
+
 ## Subsystem status
 
 | Subsystem | Status |

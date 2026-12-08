@@ -1,6 +1,6 @@
 //! The `electrust_ui` deno_core extension.
 
-use core_protocol::{UiBatch, WindowId, WindowOptions};
+use core_protocol::{FontFace, UiBatch, WindowId, WindowOptions};
 use deno_core::{OpState, op2};
 
 use crate::{HostMessage, HostQueue};
@@ -38,6 +38,16 @@ fn op_close_window(state: &mut OpState, #[smi] id: WindowId) {
         .push(HostMessage::CloseWindow { id });
 }
 
+/// Asks the host to load a font file shipped with the app, for every window. Queued in
+/// order with batches, so fonts registered before the first render are used by the first
+/// layout. Bad descriptors throw in JS.
+#[op2]
+fn op_register_font(state: &mut OpState, #[serde] face: FontFace) {
+    state
+        .borrow::<HostQueue>()
+        .push(HostMessage::RegisterFont { face });
+}
+
 /// Console sink: 0 = debug, 1 = info/log, 2 = warn, 3 = error.
 #[op2(fast)]
 fn op_electrust_log(#[smi] level: u8, #[string] message: &str) {
@@ -51,7 +61,13 @@ fn op_electrust_log(#[smi] level: u8, #[string] message: &str) {
 
 deno_core::extension!(
     electrust_ui,
-    ops = [op_commit_ui_batch, op_open_window, op_close_window, op_electrust_log],
+    ops = [
+        op_commit_ui_batch,
+        op_open_window,
+        op_close_window,
+        op_register_font,
+        op_electrust_log
+    ],
     esm_entry_point = "ext:electrust_ui/bootstrap.js",
     esm = [dir "src/js", "bootstrap.js"],
     options = { queue: HostQueue },

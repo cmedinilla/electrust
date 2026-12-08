@@ -8,19 +8,22 @@
 //! can evolve independently.
 //!
 //! * JS → Rust: a [`UiBatch`] (`Vec<UiCommand>`) per React commit, for one window, plus
-//!   requests to open ([`WindowOptions`]) and close windows.
+//!   requests to open ([`WindowOptions`]) and close windows, and app-wide font
+//!   registrations ([`FontFace`]).
 //! * Rust → JS: [`UiEvent`]s produced by hit-testing native input, and [`WindowEvent`]s.
 //!
 //! The TypeScript mirror of these types lives in
 //! `packages/react-renderer/src/protocol.ts` and **must be kept in sync**.
 
 mod css;
+mod font;
 mod grid;
 mod paint;
 mod style;
 mod window;
 
 pub use css::CssParseError;
+pub use font::{FontFace, FontFaceError};
 pub use grid::{GridLine, GridLineParseError, GridTrack, GridTrackParseError};
 pub use paint::{
     BoxShadow, ColorStop, Gradient, HorizontalSide, LengthPercentage, LengthPercentageError,

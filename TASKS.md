@@ -71,7 +71,7 @@ React sends a batch of nodes to `ui-engine`.
 - [x] Properties: `fontFamily`, `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `color`
 - [x] Text style inheritance through nested `<text>`
 - [ ] Paragraph layout cache keyed by (text, style, max width)
-- [ ] Loading bundled fonts (an `@font-face` equivalent in the protocol)
+- [x] Loading bundled fonts (an `@font-face` equivalent in the protocol)
 - [ ] Emoji / font fallback / BiDi / CJK
 - [ ] Text selection and caret (groundwork for `<input>`)
 

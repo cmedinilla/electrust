@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Instant;
 
-use core_protocol::{NodeId, TextAlign};
-use parley::fontique::{Collection, CollectionOptions};
+use core_protocol::{FontFace, NodeId, TextAlign};
+use parley::fontique::{self, Blob, Collection, CollectionOptions, FontInfoOverride};
 use parley::{
     Alignment, AlignmentOptions, FontContext, FontFamily, FontStyle, FontWeight, Layout,
     LayoutContext, LineHeight, StyleProperty,
@@ -90,6 +90,31 @@ impl Paragraph {
     }
 }
 
+/// The bytes of a font file. Cloning is cheap and shares the bytes, so every window can
+/// register the same file without copying it.
+#[derive(Clone)]
+pub struct FontData(Blob<u8>);
+
+impl FontData {
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(Blob::from(bytes))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl std::fmt::Debug for FontData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "FontData({} bytes)", self.0.len())
+    }
+}
+
 /// Where fonts come from. Tests use `Empty` to exercise the no-font path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FontSource {
@@ -139,6 +164,37 @@ impl TextEngine {
             tracing::info!("no fonts available: text will be laid out but render no glyphs");
         }
         self.fonts = Some(fonts);
+    }
+
+    /// Registers every face in `data` under `face.family`, overriding weight and style
+    /// when the descriptor sets them. Registered families win over same-named system
+    /// families (fontique looks them up first). Returns the number of faces registered:
+    /// 0 means the data is not a font fontique can read.
+    pub(crate) fn register_font(&mut self, data: &FontData, face: &FontFace) -> usize {
+        self.ensure_fonts();
+        let fonts = self.fonts.as_mut().expect("initialized above");
+        let info = FontInfoOverride {
+            family_name: Some(&face.family),
+            weight: face
+                .weight
+                .map(|w| fontique::FontWeight::new(w.value() as f32)),
+            style: face.style.map(|s| match s {
+                core_protocol::FontStyle::Normal => fontique::FontStyle::Normal,
+                core_protocol::FontStyle::Italic => fontique::FontStyle::Italic,
+            }),
+            ..Default::default()
+        };
+        let registered = fonts.collection.register_fonts(data.0.clone(), Some(info));
+        // Drop cached blobs of sources that failed to load before; loaded ones stay.
+        fonts.source_cache.prune(u64::MAX, true);
+        registered.iter().map(|(_, faces)| faces.len()).sum()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn first_system_family(&mut self) -> Option<String> {
+        self.ensure_fonts();
+        let fonts = self.fonts.as_mut().expect("initialized above");
+        fonts.collection.family_names().next().map(str::to_owned)
     }
 
     /// Number of paragraph (re)builds so far, i.e. shaping passes.

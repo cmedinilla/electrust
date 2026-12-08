@@ -23,6 +23,7 @@ mod text;
 pub use error::EngineError;
 pub use layout::{LayoutRect, Viewport};
 pub use scene_tree::{Node, SceneTree, ScrollChange};
+pub use text::FontData;
 
 pub use vello;
 
@@ -30,6 +31,8 @@ pub use vello;
 mod damage_tests;
 #[cfg(test)]
 mod decoration_tests;
+#[cfg(test)]
+mod font_tests;
 #[cfg(test)]
 mod grid_tests;
 #[cfg(test)]

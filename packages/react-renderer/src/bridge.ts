@@ -2,7 +2,14 @@
  * The only module that touches the native runtime globals. Everything else in the
  * renderer is plain TypeScript and can be unit-tested with a fake bridge.
  */
-import type { UiCommand, UiEvent, WindowEvent, WindowId, WindowOptions } from "./protocol.ts";
+import type {
+  FontFace,
+  UiCommand,
+  UiEvent,
+  WindowEvent,
+  WindowId,
+  WindowOptions,
+} from "./protocol.ts";
 
 declare global {
   // Provided by deno_core + the `electrust_ui` extension (crates/js-runtime).
@@ -12,6 +19,7 @@ declare global {
         op_commit_ui_batch(window: WindowId, batch: UiCommand[]): void;
         op_open_window(id: WindowId, options: WindowOptions): void;
         op_close_window(id: WindowId): void;
+        op_register_font(face: FontFace): void;
       };
     };
   };
@@ -43,6 +51,8 @@ export interface NativeBridge {
   /** Asks the native side to open window `id` (queued before its first batch). */
   openWindow(id: WindowId, options: WindowOptions): void;
   closeWindow(id: WindowId): void;
+  /** Registers an app-wide font file (queued in order with commits). Throws if invalid. */
+  registerFont(face: FontFace): void;
   onEvent(listener: (event: UiEvent) => void): () => void;
   onWindowEvent(listener: (event: WindowEvent) => void): () => void;
 }
@@ -57,6 +67,9 @@ export const nativeBridge: NativeBridge = {
   },
   closeWindow(id) {
     Deno.core.ops.op_close_window(id);
+  },
+  registerFont(face) {
+    Deno.core.ops.op_register_font(face);
   },
   onEvent(listener) {
     return globalThis.__electrust.onEvent(listener);

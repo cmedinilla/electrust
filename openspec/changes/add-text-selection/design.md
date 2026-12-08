@@ -10,6 +10,14 @@
 - `scrollTo` is queued in `Container.pendingScrolls` and sent with the next commit or on
   a microtask (invariant 2).
 - `app.rs` handles `MouseInput` and `CursorMoved` per window and tracks hover.
+- Since this change was first written, three changes have landed that it builds on:
+  - Damage tracking (ADR-013): each node's own drawing is cached in `paint_cache` and
+    re-encoded only when it is in `paint_dirty`. A property a node reads from another
+    node must add a mark, and the equivalence test in `damage_tests.rs` must cover it.
+  - Text caches (ADR-015): paragraphs clone shaped layouts from a shared cache, and lines
+    are re-broken only when the width or alignment changes.
+  - International text (ADR-016): paragraphs can be right-to-left or mixed, and lines
+    are in bidi visual order.
 
 ## Goals / Non-Goals
 
@@ -52,6 +60,36 @@ paragraph root (removed, hidden, `userSelect: "none"`, or no longer a root) the
 selection is cleared. Both record a change for `take_selection_changes()` so the shell
 sends `selectionChange` after the batch.
 
+### Selection survives re-shaping and re-breaking
+
+A parley `Cursor` is a byte index plus an affinity, not a reference to layout data, so it
+stays valid when the paragraph's layout is replaced by a cached clone or broken at a new
+width. Positions and geometry are always computed from the current layout at query or
+paint time (`Selection::refresh` before use). Selection state never goes into the
+`ShapeKey` and does not affect shaping or measurement, so selecting text never
+re-shapes or re-measures anything.
+
+### Paint cache marks
+
+The highlight and caret are part of the paragraph root's cached fragment (they sit
+between its border and glyphs, inside its clip). Therefore:
+- every selection change (input, `setSelection`, clamping, clearing) inserts the root
+  into `paint_dirty`. Clearing a selection on another paragraph marks that paragraph too;
+- `selectionColor` and `caretColor` are inherited, so changing them on a node marks every
+  paragraph root in its subtree (`mark_paint_subtree`, like `color`);
+- `userSelect` changes on a node check whether the selected paragraph is still
+  selectable, and clear it (which marks it) if not.
+
+The scripted session in `damage_tests.rs` gains steps that select, drag, change an
+ancestor's `selectionColor` and clear. A fresh tree in the same state needs the same
+selection, so the comparison helper copies the selection with `set_selection`.
+
+### Bidi
+
+parley's `Selection::geometry` returns one box per visual fragment, and its
+`from_point`/`extend_to_point` handle affinity at direction boundaries, so mixed-direction
+lines need no code of our own. A test pins the fragment count for `say שלום now`.
+
 ### Paint order
 
 In `paint.rs`, for the selected paragraph: background/border → highlight rects from
@@ -61,12 +99,16 @@ glyphs.
 
 ### Shell input handling
 
-`app.rs` keeps per-window `SelectionDrag { active, last_press: (Instant, x, y) }` and
-the current `ModifiersState` (`WindowEvent::ModifiersChanged`). On primary press:
+A per-window `PointerInput` in `app-shell/src/input.rs` (shared by `app.rs` and
+`headless.rs`, and returning the events to dispatch so it is unit-tested without winit
+or V8) keeps the cursor, the hovered node, the drag flag, the last primary press
+`(Instant, x, y)` and the Shift state (`WindowEvent::ModifiersChanged`). On primary press:
 double-click test → `select_word_at`; Shift → `extend_selection_to`; else if
 `selectable_paragraph_at` → `select_at` and start the drag; else `clear_selection`.
 Normal `pointerDown` dispatch happens unchanged. While dragging, `CursorMoved` calls
-`extend_selection_to` and skips hover updates and wheel scroll routing. After each
+`extend_selection_to` and skips hover updates and wheel scroll routing. When the drag
+ends, hover is recomputed from the pointer position (the MODIFIED "Hover" requirement),
+so a button the drag ended over gets its `pointerEnter`. After each
 input event, `take_selection_changes()` is turned into `selectionChange` events for
 listening roots.
 
@@ -77,6 +119,10 @@ listening roots.
 order. `setSelection` changes are applied silently (no event), per the spec.
 
 ## Risks / Trade-offs
+
+- [A missing paint mark shows a stale highlight] → every place that changes the selection
+  goes through one `SceneTree` helper that records the change and marks the root, and the
+  damage equivalence test exercises selection steps.
 
 - [Pointer moves during a drag call `extend_selection_to` and repaint every move] →
   repaint is already per-frame coalesced by `request_redraw`; layout is untouched.

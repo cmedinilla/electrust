@@ -101,8 +101,8 @@ unmounts (effect cleanups run); closing the main window quits the app.
 
 | Element | Props |
 |---|---|
-| `<box>` | `style`, `testID`, `onClick`, `onPointerDown`, `onPointerUp`, `onPointerEnter`, `onPointerLeave` |
-| `<text>` | Same as `<box>`; children are strings/numbers |
+| `<box>` | `style`, `testID`, `onClick`, `onPointerDown`, `onPointerUp`, `onPointerEnter`, `onPointerLeave`, `onScroll` |
+| `<text>` | Same as `<box>`, plus `onSelectionChange`; children are strings/numbers |
 
 `style` supports: `display` (`"flex"`, `"grid"` or `"none"`), `position` (`"relative"` or
 `"absolute"`), `top`, `right`, `bottom`, `left`, `inset`, `zIndex` (among siblings), `width`, `height`,
@@ -117,8 +117,9 @@ unmounts (effect cleanups run); closing the main window quits the app.
 `borderWidth`, `borderColor` (a color or a gradient), `boxShadow`, `opacity`, `overflow`
 (`"visible"`, `"hidden"` or `"scroll"`), `color`, `fontSize`, `fontFamily`,
 `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `direction`
-(`"ltr"`, `"rtl"` or `"auto"`, per paragraph) and `lang` (a BCP 47 tag such as `"ja"`,
-per span). Dimensions take
+(`"ltr"`, `"rtl"` or `"auto"`, per paragraph), `lang` (a BCP 47 tag such as `"ja"`,
+per span), `userSelect` (`"none"` or `"text"`), `selectionColor` and `caretColor`.
+Dimensions take
 numbers (logical px), `"50%"` or `"auto"`. Colors take `#rgb`, `#rgba`, `#rrggbb` or
 `#rrggbbaa`.
 
@@ -159,6 +160,32 @@ OpenType and collections (`.ttf`, `.otf`, `.ttc`) are supported; WOFF/WOFF2 are 
 registered family wins over an installed font with the same name, and applies to every
 window. A missing or unreadable file is logged as an error and text falls back to other
 fonts: it never stops the app.
+
+### Text selection
+
+Paragraphs are not selectable unless their `userSelect` (inherited, read on the
+outermost `<text>`) is `"text"`. The user selects with the pointer: press and drag,
+double click for a word, shift+press to extend. There is one selection per window.
+
+```tsx
+import { setSelection } from "@electrust/react-renderer";
+
+<text
+  ref={label}
+  style={{ userSelect: "text", selectionColor: "#ffcc0080" }}
+  onSelectionChange={(e) => console.log(e.selectionStart, e.selectionEnd)} // both missing: cleared
+>
+  {message}
+</text>;
+
+setSelection(label.current, { start: 0, end: message.length }); // or null to clear
+```
+
+Offsets are UTF-16 indices into the paragraph's text, like JS string indices; `start` is
+the anchor, so it can be after `end`. They are snapped to grapheme boundaries and
+clamped when the text changes. `setSelection` is sent like `scrollTo` and does not fire
+`onSelectionChange`. A collapsed selection shows a caret only when `caretColor` is set.
+Keyboard selection, copying and selection across paragraphs are not supported yet.
 
 There is no DOM: `<div>` and browser APIs fail to compile.
 

@@ -14,6 +14,7 @@ mod app;
 mod fonts;
 mod gpu;
 mod headless;
+mod input;
 mod offscreen;
 mod scroll;
 

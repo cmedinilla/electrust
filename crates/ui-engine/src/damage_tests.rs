@@ -335,6 +335,9 @@ enum Step {
     /// Wheel-scrolls the list (#5) by this many px.
     Scroll(f32),
     Resize(Viewport),
+    /// Drags a selection across the whole of paragraph #2.
+    SelectAll,
+    ClearSelection,
 }
 
 /// A tree driven by the script, laid out at the latest viewport.
@@ -360,6 +363,19 @@ impl Scripted {
                 assert_eq!(hit, Some(5));
             }
             Step::Resize(viewport) => self.viewport = *viewport,
+            Step::SelectAll => {
+                let content = self
+                    .tree
+                    .content_rect(2)
+                    .expect("the paragraph is laid out");
+                let y = content.y + content.height / 2.0;
+                assert!(self.tree.select_at(2, content.x + 1.0, y));
+                assert!(
+                    self.tree
+                        .extend_selection_to(content.x + content.width + 30.0, y)
+                );
+            }
+            Step::ClearSelection => self.tree.clear_selection(),
         }
         self.tree.compute_layout(self.viewport).unwrap();
     }
@@ -486,6 +502,22 @@ fn steps() -> Vec<(Step, f64)> {
             )]),
             1.0,
         ),
+        // Selection: the highlight is part of the paragraph root's drawing.
+        (b(&[props(2, r#""userSelect":"text""#)]), 1.0),
+        (Step::SelectAll, 1.0),
+        // `selectionColor` inherited from the card by the selected paragraph.
+        (
+            b(&[props(
+                1,
+                &format!(
+                    r##"{},"selectionColor":"#ffcc0080""##,
+                    card_style("#ffffff", "#0000ff")
+                ),
+            )]),
+            1.0,
+        ),
+        (Step::ClearSelection, 1.0),
+        (Step::SelectAll, 2.0),
         (
             Step::Batch(r#"[{"op":"removeChild","parent":0,"child":12}]"#.into()),
             1.0,
@@ -498,8 +530,15 @@ fn steps() -> Vec<(Step, f64)> {
 /// The nodes created straight in the state the script ends in.
 fn final_state() -> String {
     batch(&[
-        create_box(1, &card_style("#ffffff", "#0000ff")),
-        r#"{"op":"createNode","id":2,"kind":"text"}"#.into(),
+        create_box(
+            1,
+            &format!(
+                r##"{},"selectionColor":"#ffcc0080""##,
+                card_style("#ffffff", "#0000ff")
+            ),
+        ),
+        r#"{"op":"createNode","id":2,"kind":"text","props":{"style":{"userSelect":"text"}}}"#
+            .into(),
         r#"{"op":"createNode","id":3,"kind":"rawText"}"#.into(),
         r#"{"op":"setText","id":3,"text":"World"}"#.into(),
         r#"{"op":"createNode","id":4,"kind":"text","props":{"style":{"opacity":0.5}}}"#.into(),
@@ -528,6 +567,8 @@ fn final_state() -> String {
         append(0, 5),
         append(0, 9),
         append(0, 11),
+        // The selection `SelectAll` made: "World!" from its start to its end.
+        r#"{"op":"setSelection","id":2,"start":0,"end":6}"#.into(),
     ])
 }
 
@@ -562,6 +603,8 @@ fn incremental_output_matches_a_full_repaint() {
     );
     fresh.compute_layout(incremental.viewport).unwrap();
     assert_eq!(fresh.scroll_offset(5), incremental.tree.scroll_offset(5));
+    assert_eq!(fresh.selection(), incremental.tree.selection());
+    assert_eq!(fresh.selection(), Some((2, 0, 6)));
     let last = paint_at(&mut incremental.tree, 2.0);
     assert!(same_scene(&last, &paint_at(&mut fresh, 2.0)));
 }

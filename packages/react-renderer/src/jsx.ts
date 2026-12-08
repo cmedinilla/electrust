@@ -29,6 +29,12 @@ export interface BoxProps extends EventProps {
 }
 
 export interface TextProps extends EventProps {
+  /**
+   * The selection of this paragraph changed through input or a content change (not
+   * through `setSelection`). The event carries `selectionStart` and `selectionEnd`, or
+   * neither when the selection was cleared. Only read on the outermost `<text>`.
+   */
+  onSelectionChange?: ElectrustEventHandler;
   style?: Style;
   testID?: string;
   /** Text content: strings, numbers or nested inline elements. */

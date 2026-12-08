@@ -11,8 +11,8 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use core_protocol::{
-    EventKind, MAIN_WINDOW_ID, NodeId, PointerButton, UiEvent, WindowEvent as UiWindowEvent,
-    WindowEventKind, WindowId, WindowOptions,
+    MAIN_WINDOW_ID, PointerButton, UiEvent, WindowEvent as UiWindowEvent, WindowEventKind,
+    WindowId, WindowOptions,
 };
 use js_runtime::{HostMessage, JsLoopState, UiRuntime};
 use ui_engine::{SceneTree, Viewport};
@@ -26,6 +26,7 @@ use winit::window::{Window, WindowId as NativeId};
 
 use crate::fonts::FontStore;
 use crate::gpu::{Frame, Gpu, WindowSurface};
+use crate::input::{PointerInput, selection_events};
 use crate::scroll::{scroll_events, wheel_delta};
 
 /// How often to come back and pump JS while it has pending timers/promises.
@@ -44,9 +45,8 @@ struct WindowState {
     tree: SceneTree,
     scene: Scene,
     native: Option<NativeWindow>,
-    /// Pointer position in logical px.
-    cursor: Option<(f32, f32)>,
-    hovered: Option<NodeId>,
+    /// Pointer position, hover and selection input state.
+    input: PointerInput,
     painted_generation: Option<u64>,
 }
 
@@ -60,8 +60,7 @@ impl WindowState {
             tree,
             scene: Scene::new(),
             native: None,
-            cursor: None,
-            hovered: None,
+            input: PointerInput::default(),
             painted_generation: None,
         }
     }
@@ -213,8 +212,11 @@ impl App {
             return Ok(());
         };
         state.tree.compute_layout(viewport)?;
-        // Layout resolves `scrollTo` requests and clamps offsets; report what moved.
+        // Layout resolves `scrollTo` and `setSelection` requests, clamps offsets and
+        // selections to new content; report what changed.
         dispatch_scroll_events(&mut self.runtime, id, state, None);
+        let selections = selection_events(id, &mut state.tree, None);
+        dispatch_all(&mut self.runtime, &selections);
         if self.dump_tree && state.painted_generation != Some(state.tree.generation()) {
             println!(
                 "---- scene tree (window {id}, gen {}) ----\n{}",
@@ -269,117 +271,50 @@ fn dispatch_scroll_events(
 }
 
 /// Scrolls the container under the pointer and reports the change to JS. The redraw
-/// follows from the tree's new generation.
+/// follows from the tree's new generation. A selection drag does not scroll.
 fn wheel(
     runtime: &mut UiRuntime,
     window: WindowId,
     state: &mut WindowState,
     delta: MouseScrollDelta,
 ) {
-    let (Some((x, y)), Some((viewport, scale))) = (state.cursor, state.viewport()) else {
+    let (Some((x, y)), Some((viewport, scale))) = (state.input.cursor, state.viewport()) else {
         return;
     };
+    if state.input.is_dragging() {
+        return;
+    }
     // Hit-testing needs current rects.
-    if let Err(e) = state.tree.compute_layout(viewport) {
-        tracing::error!("layout failed: {e:#}");
+    if !lay_out(state, viewport) {
         return;
     }
     let (dx, dy) = wheel_delta(delta, scale);
-    if state.tree.scroll_by(x, y, dx, dy).is_none() {
-        return;
-    }
-    if let Err(e) = state.tree.compute_layout(viewport) {
-        tracing::error!("layout failed: {e:#}");
+    if state.tree.scroll_by(x, y, dx, dy).is_none() || !lay_out(state, viewport) {
         return;
     }
     dispatch_scroll_events(runtime, window, state, Some((x, y)));
     // What is under the pointer moved with the content.
-    update_hover(runtime, window, state);
+    let events = state.input.hover(window, &state.tree);
+    dispatch_all(runtime, &events);
 }
 
-/// Sends a hit-tested input event for `window` to JS.
-fn dispatch(
-    runtime: &mut UiRuntime,
-    window: WindowId,
-    state: &WindowState,
-    target: NodeId,
-    kind: EventKind,
-    button: Option<PointerButton>,
-) {
-    let (x, y) = state.cursor.unwrap_or_default();
-    let event = UiEvent {
-        window,
-        target,
-        kind,
-        x,
-        y,
-        button,
-        scroll_x: None,
-        scroll_y: None,
-    };
-    if let Err(e) = runtime.dispatch_event(&event) {
-        tracing::error!("event dispatch failed: {e:#}");
+/// Brings layout up to date before hit-testing; `false` (logged) if it failed.
+fn lay_out(state: &mut WindowState, viewport: Viewport) -> bool {
+    match state.tree.compute_layout(viewport) {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::error!("layout failed: {e:#}");
+            false
+        }
     }
 }
 
-fn update_hover(runtime: &mut UiRuntime, window: WindowId, state: &mut WindowState) {
-    let Some((x, y)) = state.cursor else { return };
-    // Layout must be current for hit-testing to be meaningful.
-    if let Some((viewport, _)) = state.viewport() {
-        let _ = state.tree.compute_layout(viewport);
-    }
-    let hovered = state.tree.hit_test(x, y, EventKind::PointerEnter);
-    if hovered == state.hovered {
-        return;
-    }
-    if let Some(prev) = state.hovered
-        && state
-            .tree
-            .node(prev)
-            .is_some_and(|n| n.props.listeners.contains(&EventKind::PointerLeave))
-    {
-        dispatch(runtime, window, state, prev, EventKind::PointerLeave, None);
-    }
-    if let Some(next) = hovered {
-        dispatch(runtime, window, state, next, EventKind::PointerEnter, None);
-    }
-    state.hovered = hovered;
-}
-
-fn pointer_button(
-    runtime: &mut UiRuntime,
-    window: WindowId,
-    state: &WindowState,
-    pressed: bool,
-    button: MouseButton,
-) {
-    let Some((x, y)) = state.cursor else { return };
-    let button = match button {
-        MouseButton::Left => PointerButton::Primary,
-        MouseButton::Right => PointerButton::Secondary,
-        MouseButton::Middle => PointerButton::Auxiliary,
-        _ => return,
-    };
-    let kind = if pressed {
-        EventKind::PointerDown
-    } else {
-        EventKind::PointerUp
-    };
-    if let Some(target) = state.tree.hit_test(x, y, kind) {
-        dispatch(runtime, window, state, target, kind, Some(button));
-    }
-    if !pressed
-        && button == PointerButton::Primary
-        && let Some(target) = state.tree.hit_test(x, y, EventKind::Click)
-    {
-        dispatch(
-            runtime,
-            window,
-            state,
-            target,
-            EventKind::Click,
-            Some(button),
-        );
+/// Sends input events to JS, in order.
+fn dispatch_all(runtime: &mut UiRuntime, events: &[UiEvent]) {
+    for event in events {
+        if let Err(e) = runtime.dispatch_event(event) {
+            tracing::error!("event dispatch failed: {e:#}");
+        }
     }
 }
 
@@ -432,22 +367,39 @@ impl ApplicationHandler for App {
                     .as_ref()
                     .map_or(1.0, |n| n.window.scale_factor());
                 let p = position.to_logical::<f32>(scale);
-                state.cursor = Some((p.x, p.y));
-                update_hover(runtime, id, state);
+                if let Some((viewport, _)) = state.viewport() {
+                    lay_out(state, viewport);
+                }
+                let events = state.input.moved(id, &mut state.tree, p.x, p.y);
+                dispatch_all(runtime, &events);
             }
             WindowEvent::CursorLeft { .. } => {
-                if let Some(prev) = state.hovered.take() {
-                    dispatch(runtime, id, state, prev, EventKind::PointerLeave, None);
-                }
-                state.cursor = None;
+                let events = state.input.left(id);
+                dispatch_all(runtime, &events);
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                state.input.set_shift(modifiers.state().shift_key());
             }
             WindowEvent::MouseInput {
                 state: button_state,
                 button,
                 ..
             } => {
+                let button = match button {
+                    MouseButton::Left => PointerButton::Primary,
+                    MouseButton::Right => PointerButton::Secondary,
+                    MouseButton::Middle => PointerButton::Auxiliary,
+                    _ => return self.sync(),
+                };
+                if let Some((viewport, _)) = state.viewport() {
+                    lay_out(state, viewport);
+                }
                 let pressed = button_state == ElementState::Pressed;
-                pointer_button(runtime, id, state, pressed, button);
+                let events =
+                    state
+                        .input
+                        .button(id, &mut state.tree, pressed, button, Instant::now());
+                dispatch_all(runtime, &events);
             }
             WindowEvent::MouseWheel { delta, .. } => wheel(runtime, id, state, delta),
             _ => {}

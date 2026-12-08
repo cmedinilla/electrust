@@ -51,7 +51,8 @@ export type EventKind =
   | "pointerUp"
   | "pointerEnter"
   | "pointerLeave"
-  | "scroll";
+  | "scroll"
+  | "selectionChange";
 
 /** `100` (logical px), `"50%"` or `"auto"`. */
 export type Dimension = number | `${number}%` | "auto";
@@ -250,6 +251,15 @@ export interface Style {
    * language-specific fonts and glyph forms. Malformed tags fail the whole command.
    */
   lang?: string;
+  /**
+   * `"text"` makes a paragraph selectable with the pointer. Inherited and read on the
+   * outermost `<text>`; default `"none"`.
+   */
+  userSelect?: "none" | "text";
+  /** Selection highlight color, inherited. Default `#3390ff66`. */
+  selectionColor?: Color;
+  /** Caret color for a collapsed selection, inherited. Unset: no caret is drawn. */
+  caretColor?: Color;
 }
 
 export type FontWeight = number | "normal" | "bold";
@@ -269,7 +279,13 @@ export type UiCommand =
   | { op: "removeChild"; parent: NodeId; child: NodeId }
   | { op: "setText"; id: NodeId; text: string }
   /** Clamped to the container's range after the next layout; a missing axis keeps its offset. */
-  | { op: "scrollTo"; id: NodeId; x?: number; y?: number };
+  | { op: "scrollTo"; id: NodeId; x?: number; y?: number }
+  /**
+   * Selects UTF-16 offsets `start` (anchor) to `end` (focus) of the paragraph rooted at
+   * `id`, clamped and snapped to grapheme boundaries; without both, clears it.
+   */
+  | { op: "setSelection"; id: NodeId; start: number; end: number }
+  | { op: "setSelection"; id: NodeId; start?: never; end?: never };
 
 export type PointerButton = "primary" | "secondary" | "auxiliary";
 
@@ -285,4 +301,10 @@ export interface UiEvent {
   /** The target's new scroll offset, on `scroll` events only. */
   scrollX?: number;
   scrollY?: number;
+  /**
+   * The target's selection as UTF-16 offsets (anchor, focus), on `selectionChange`
+   * events only; both missing when the selection was cleared.
+   */
+  selectionStart?: number;
+  selectionEnd?: number;
 }

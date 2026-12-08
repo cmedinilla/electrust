@@ -17,12 +17,14 @@ mod hit_test;
 mod layout;
 mod paint;
 mod scene_tree;
+mod selection;
 mod shapes;
 mod text;
 
 pub use error::EngineError;
 pub use layout::{LayoutRect, Viewport};
 pub use scene_tree::{Node, SceneTree, ScrollChange};
+pub use selection::SelectionChange;
 pub use text::FontData;
 
 pub use vello;
@@ -43,6 +45,8 @@ mod paint_tests;
 mod position_tests;
 #[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod selection_tests;
 #[cfg(test)]
 mod text_cache_tests;
 #[cfg(test)]

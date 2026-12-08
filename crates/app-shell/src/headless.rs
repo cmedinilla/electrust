@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::path::Path;
 use std::task::Poll;
+use std::time::Instant;
 
 use anyhow::{Context, bail};
 use core_protocol::{
@@ -19,6 +20,7 @@ use js_runtime::{HostMessage, JsLoopState, UiRuntime};
 use ui_engine::{SceneTree, Viewport};
 
 use crate::fonts::FontStore;
+use crate::input::{PointerInput, selection_events};
 use crate::offscreen::Offscreen;
 use crate::scroll::{LINE_HEIGHT, scroll_events};
 
@@ -122,6 +124,7 @@ pub fn run(
         .context("clicking Details did not open a window with testID=\"details-count\"")?;
     println!("== details window {id} ==\n{}", window.tree.debug_dump());
     let id = *id;
+    select_details_count(tokio, runtime, &mut windows, id)?;
     if let Some(offscreen) = &mut offscreen
         && let Some(window) = windows.get_mut(&id)
     {
@@ -211,7 +214,7 @@ fn scroll_list(
         bail!("a wheel line over the list did not scroll it");
     }
     window.tree.compute_layout(window.viewport)?;
-    dispatch_scroll_events(runtime, windows, Some((x, y)))?;
+    dispatch_layout_events(runtime, windows, Some((x, y)))?;
     settle(tokio, runtime, windows)?;
     let tree = main(windows);
     let label = text_of(tree, "scroll-offset");
@@ -274,22 +277,24 @@ fn settle(
 ) -> anyhow::Result<()> {
     loop {
         pump(tokio, runtime, windows)?;
-        if !dispatch_scroll_events(runtime, windows, None)? {
+        if !dispatch_layout_events(runtime, windows, None)? {
             return Ok(());
         }
     }
 }
 
-/// Sends the pending `scroll` events of every window (see [`scroll_events`]).
-/// Returns whether any was sent.
-fn dispatch_scroll_events(
+/// Sends the pending `scroll` and `selectionChange` events of every window (see
+/// [`scroll_events`] and [`selection_events`]). Returns whether any was sent.
+fn dispatch_layout_events(
     runtime: &mut UiRuntime,
     windows: &mut Windows,
     pointer: Option<(f32, f32)>,
 ) -> anyhow::Result<bool> {
     let mut sent = false;
     for (&id, window) in windows.iter_mut() {
-        for event in scroll_events(id, &mut window.tree, pointer) {
+        let mut events = scroll_events(id, &mut window.tree, pointer);
+        events.extend(selection_events(id, &mut window.tree, pointer));
+        for event in events {
             runtime.dispatch_event(&event)?;
             sent = true;
         }
@@ -348,6 +353,43 @@ fn pump(
     Ok(())
 }
 
+/// Drags across the selectable count of the details window with simulated pointer
+/// input, and checks that the engine holds the selection and JS received it.
+fn select_details_count(
+    tokio: &tokio::runtime::Runtime,
+    runtime: &mut UiRuntime,
+    windows: &mut Windows,
+    id: WindowId,
+) -> anyhow::Result<()> {
+    let window = windows.get_mut(&id).context("the details window is gone")?;
+    let tree = &mut window.tree;
+    let count = find_by_test_id(tree, "details-count").context("no details count")?;
+    let content = tree
+        .content_rect(count)
+        .context("the count is not laid out")?;
+    let y = content.y + content.height / 2.0;
+    let now = Instant::now();
+    let mut input = PointerInput::default();
+    let mut events = input.moved(id, tree, content.x + 1.0, y);
+    events.extend(input.button(id, tree, true, PointerButton::Primary, now));
+    events.extend(input.moved(id, tree, content.x + content.width + 20.0, y));
+    events.extend(input.button(id, tree, false, PointerButton::Primary, now));
+    let (root, start, end) = tree
+        .selection()
+        .context("dragging across the details count selected nothing")?;
+    if root != count || start == end {
+        bail!("unexpected selection after dragging across the count: #{root} {start}..{end}");
+    }
+    if !events.iter().any(|e| e.kind == EventKind::SelectionChange) {
+        bail!("the details count announced onSelectionChange but got no selectionChange");
+    }
+    for event in &events {
+        runtime.dispatch_event(event)?;
+    }
+    println!("selected details count #{root}: {start}..{end}");
+    settle(tokio, runtime, windows)
+}
+
 /// Simulates a primary click at the center of `node`, going through hit-testing.
 fn click(
     runtime: &mut UiRuntime,
@@ -369,6 +411,8 @@ fn click(
         button: Some(PointerButton::Primary),
         scroll_x: None,
         scroll_y: None,
+        selection_start: None,
+        selection_end: None,
     })
 }
 

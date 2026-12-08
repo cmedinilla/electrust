@@ -9,7 +9,7 @@ The style SHALL support the paint properties `backgroundColor`, `backgroundImage
 `borderBottomLeftRadius`, `borderWidth`, `borderColor`, `boxShadow`, `opacity`,
 `overflow`, `selectionColor` and `caretColor`, and the text properties `color`,
 `fontSize`, `fontFamily`, `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`,
-`textAlign` and `userSelect`.
+`textAlign`, `direction`, `lang` and `userSelect`.
 
 #### Scenario: Border
 - **WHEN** a style has `"borderWidth": 1, "borderColor": "#e3e6eb"`
@@ -26,6 +26,10 @@ The style SHALL support the paint properties `backgroundColor`, `backgroundImage
 #### Scenario: Overflow values
 - **WHEN** a style has `"overflow": "scroll"`
 - **THEN** it decodes to scrolling overflow; the accepted values are `visible`, `hidden` and `scroll`, and any other value fails decoding like other invalid enum values
+
+#### Scenario: Direction and language
+- **WHEN** a style has `"direction": "rtl", "lang": "ar"`
+- **THEN** both fields decode and are available to the text engine
 
 #### Scenario: Selection styles
 - **WHEN** a style has `"userSelect": "text", "selectionColor": "#ffcc0080", "caretColor": "#000000"`
@@ -63,7 +67,6 @@ cleared.
 #### Scenario: Serializing a cleared selection
 - **WHEN** Rust serializes the clearing of node 7's selection
 - **THEN** the JSON has `"kind":"selectionChange"` and no `selectionStart` or `selectionEnd` field
-
 
 ### Requirement: Set selection command
 

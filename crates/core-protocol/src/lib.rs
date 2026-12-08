@@ -34,7 +34,7 @@ pub use style::{
     AlignItems, Color, ColorParseError, CornerRadii, Dimension, DimensionParseError, Direction,
     Display, Edges, FlexDirection, FontStyle, FontWeight, FontWeightParseError, Inset,
     JustifyContent, LanguageTag, LanguageTagParseError, LineHeight, LineHeightParseError, Overflow,
-    Position, Style, TextAlign,
+    Position, Style, TextAlign, UserSelect,
 };
 pub use window::{
     MAIN_WINDOW_ID, WindowEvent, WindowEventKind, WindowId, WindowOptions, WindowSizeError,
@@ -75,6 +75,8 @@ pub enum EventKind {
     PointerLeave,
     /// A scroll container's offset changed (input, `scrollTo` or clamping).
     Scroll,
+    /// A paragraph's selection changed through input or a content change.
+    SelectionChange,
 }
 
 /// Serializable props of a host node. Function props (event handlers) never cross the
@@ -127,6 +129,64 @@ pub enum UiCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         y: Option<f32>,
     },
+    /// Select a range of the paragraph rooted at `id`, or clear its selection. Offsets
+    /// are UTF-16 code units, clamped and snapped to grapheme boundaries when applied.
+    SetSelection {
+        id: NodeId,
+        #[serde(flatten)]
+        selection: SelectionRequest,
+    },
+}
+
+/// What a `setSelection` command asks for. Wire format: `start` and `end` together, or
+/// neither (clear); one without the other fails to decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "SelectionRequestRepr", into = "SelectionRequestRepr")]
+pub enum SelectionRequest {
+    /// `start` is the anchor and `end` the focus, so `start` may be greater than `end`.
+    Range {
+        start: u32,
+        end: u32,
+    },
+    Clear,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SelectionRequestRepr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    end: Option<u32>,
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("setSelection needs both `start` and `end`, or neither to clear")]
+pub struct SelectionRequestError;
+
+impl TryFrom<SelectionRequestRepr> for SelectionRequest {
+    type Error = SelectionRequestError;
+    fn try_from(repr: SelectionRequestRepr) -> Result<Self, Self::Error> {
+        match (repr.start, repr.end) {
+            (Some(start), Some(end)) => Ok(Self::Range { start, end }),
+            (None, None) => Ok(Self::Clear),
+            _ => Err(SelectionRequestError),
+        }
+    }
+}
+
+impl From<SelectionRequest> for SelectionRequestRepr {
+    fn from(request: SelectionRequest) -> Self {
+        match request {
+            SelectionRequest::Range { start, end } => Self {
+                start: Some(start),
+                end: Some(end),
+            },
+            SelectionRequest::Clear => Self {
+                start: None,
+                end: None,
+            },
+        }
+    }
 }
 
 /// One React commit worth of mutations, applied atomically by the UI engine.
@@ -160,6 +220,12 @@ pub struct UiEvent {
     pub scroll_x: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll_y: Option<f32>,
+    /// The target's selection (UTF-16 anchor and focus), for `selectionChange` events
+    /// only; both missing when the selection was cleared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_start: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_end: Option<u32>,
 }
 
 #[cfg(test)]
@@ -252,12 +318,92 @@ mod tests {
             button: Some(PointerButton::Primary),
             scroll_x: None,
             scroll_y: None,
+            selection_start: None,
+            selection_end: None,
         };
         let json = serde_json::to_string(&ev).unwrap();
         assert_eq!(
             json,
             r#"{"window":0,"target":4,"kind":"click","x":1.0,"y":2.0,"button":"primary"}"#
         );
+    }
+
+    fn selection_event(selection: Option<(u32, u32)>) -> UiEvent {
+        UiEvent {
+            window: MAIN_WINDOW_ID,
+            target: 7,
+            kind: EventKind::SelectionChange,
+            x: 40.0,
+            y: 12.0,
+            button: None,
+            scroll_x: None,
+            scroll_y: None,
+            selection_start: selection.map(|s| s.0),
+            selection_end: selection.map(|s| s.1),
+        }
+    }
+
+    #[test]
+    fn serializing_a_selection_change() {
+        assert_eq!(
+            serde_json::to_string(&selection_event(Some((6, 11)))).unwrap(),
+            r#"{"window":0,"target":7,"kind":"selectionChange","x":40.0,"y":12.0,"selectionStart":6,"selectionEnd":11}"#
+        );
+    }
+
+    #[test]
+    fn serializing_a_cleared_selection() {
+        let json = serde_json::to_string(&selection_event(None)).unwrap();
+        assert!(json.contains(r#""kind":"selectionChange""#), "{json}");
+        assert!(
+            !json.contains("selectionStart") && !json.contains("selectionEnd"),
+            "{json}"
+        );
+    }
+
+    #[test]
+    fn set_selection_select_a_range() {
+        let cmd: UiCommand =
+            serde_json::from_str(r#"{ "op": "setSelection", "id": 7, "start": 0, "end": 5 }"#)
+                .unwrap();
+        assert_eq!(
+            cmd,
+            UiCommand::SetSelection {
+                id: 7,
+                selection: SelectionRequest::Range { start: 0, end: 5 }
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&cmd).unwrap(),
+            r#"{"op":"setSelection","id":7,"start":0,"end":5}"#
+        );
+    }
+
+    #[test]
+    fn set_selection_clear() {
+        let cmd: UiCommand = serde_json::from_str(r#"{ "op": "setSelection", "id": 7 }"#).unwrap();
+        assert_eq!(
+            cmd,
+            UiCommand::SetSelection {
+                id: 7,
+                selection: SelectionRequest::Clear
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&cmd).unwrap(),
+            r#"{"op":"setSelection","id":7}"#
+        );
+    }
+
+    #[test]
+    fn set_selection_half_a_range() {
+        for json in [
+            r#"{ "op": "setSelection", "id": 7, "start": 2 }"#,
+            r#"{ "op": "setSelection", "id": 7, "end": 2 }"#,
+            r#"{ "op": "setSelection", "id": 7, "start": -1, "end": 2 }"#,
+        ] {
+            assert!(serde_json::from_str::<UiCommand>(json).is_err(), "{json}");
+        }
     }
 
     #[test]
@@ -289,6 +435,8 @@ mod tests {
             button: None,
             scroll_x: Some(0.0),
             scroll_y: Some(120.0),
+            selection_start: None,
+            selection_end: None,
         };
         assert_eq!(
             serde_json::to_string(&ev).unwrap(),

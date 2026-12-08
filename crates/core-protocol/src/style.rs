@@ -504,6 +504,15 @@ pub struct Style {
     /// BCP 47 language of the text, inherited per span.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lang: Option<LanguageTag>,
+    /// Whether a paragraph can be selected; inherited, read on the paragraph root.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_select: Option<UserSelect>,
+    /// Selection highlight color; inherited (default `#3390ff66`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_color: Option<Color>,
+    /// Caret color for a collapsed selection; inherited. Unset means no caret.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caret_color: Option<Color>,
 }
 
 impl Style {
@@ -656,6 +665,15 @@ pub enum TextAlign {
     Center,
 }
 
+/// Whether the text of a paragraph can be selected with the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UserSelect {
+    #[default]
+    None,
+    Text,
+}
+
 /// Base direction of a paragraph. `Auto` takes it from the first strong character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -742,6 +760,26 @@ impl From<LineHeight> for f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_styles() {
+        let s =
+            style(r##"{"userSelect":"text","selectionColor":"#ffcc0080","caretColor":"#000"}"##)
+                .unwrap();
+        assert_eq!(s.user_select, Some(UserSelect::Text));
+        assert_eq!(s.selection_color, Some(Color::rgba(0xff, 0xcc, 0, 0x80)));
+        assert_eq!(s.caret_color, Some(Color::BLACK));
+        assert_eq!(
+            style(r#"{"userSelect":"none"}"#).unwrap().user_select,
+            Some(UserSelect::None)
+        );
+        assert!(style(r#"{"userSelect":"all"}"#).is_err());
+        assert!(style(r#"{"caretColor":"black"}"#).is_err());
+        assert!(
+            !Style::default().text_shaping_differs(&s),
+            "selection styles do not re-shape"
+        );
+    }
 
     #[test]
     fn direction_and_language() {

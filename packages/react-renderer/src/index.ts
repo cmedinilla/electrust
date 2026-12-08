@@ -7,6 +7,7 @@
  * createRoot().render(<App />);                                    // main window
  * createRoot({ window: { title: "Details" } }).render(<Details />); // a new window
  * scrollTo(listRef.current, { y: 0 });                             // imperative scrolling
+ * setSelection(textRef.current, { start: 0, end: 5 });              // imperative selection
  * registerFont({ family: "Inter", src: "fonts/Inter.ttf" });       // a bundled font
  * ```
  */
@@ -17,7 +18,12 @@ import { ConcurrentRoot } from "react-reconciler/constants.js";
 import { type NativeBridge, nativeBridge } from "./bridge.ts";
 import { type Container, HANDLER_PROP, hostConfig } from "./host-config.ts";
 
-export { scrollTo, type ScrollToOptions } from "./host-config.ts";
+export {
+  scrollTo,
+  setSelection,
+  type ScrollToOptions,
+  type SelectionRange,
+} from "./host-config.ts";
 import type { FontFace, UiEvent, WindowEvent, WindowId, WindowOptions } from "./protocol.ts";
 import { MAIN_WINDOW_ID, ROOT_NODE_ID } from "./protocol.ts";
 
@@ -87,8 +93,8 @@ export function createRoot(options: CreateRootOptions = {}): Root {
     pending: [],
     instances: new Map(),
     created: [],
-    pendingScrolls: [],
-    scrollFlushScheduled: false,
+    pendingImperative: [],
+    imperativeFlushScheduled: false,
   };
 
   const fiberRoot = reconciler.createContainer(

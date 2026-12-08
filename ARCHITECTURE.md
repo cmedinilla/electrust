@@ -299,6 +299,25 @@ span with opacity below 1 is drawn opaque into its own layer at that opacity. Te
 need system fonts (emoji, Arabic, CJK) skip with a message when none covers the text;
 Ubuntu CI installs Noto Color Emoji and Noto CJK so they run there too.
 
+**ADR-017: text selection.** Each `SceneTree` (one per window) holds at most one
+selection, as a parley `Selection` in one paragraph. That is byte offsets plus
+affinities, never a reference into layout data, so it survives cached layout clones,
+re-breaking and bidi reordering, and it is resolved against the current layout when it
+is queried or painted. Offsets cross the bridge as UTF-16 (JS string indices).
+`setSelection` is queued like `scrollTo` and resolved after the next layout, so it can
+target a paragraph created in the same batch. After every layout the selection is
+cleared if its paragraph is gone, hidden or no longer `userSelect: "text"`, and clamped
+to changed text. One helper (`update_selection`) makes every change: it marks the old
+and new paragraph roots for repainting (the highlight and caret are part of the root's
+cached drawing, between its border and glyphs) and records changes for
+`selectionChange`, except those caused by `setSelection`. `selectionColor` and
+`caretColor` are inherited, so a change marks the paragraph roots below the node.
+Pointer handling for hover, pointer events and selection lives in
+`app-shell/src/input.rs` (`PointerInput`). It returns the events to send, so the
+windowed and headless paths share it and it is unit-tested without winit or V8. A drag
+captures the pointer: it freezes hover, which is recomputed when the drag ends, and
+disables wheel scrolling.
+
 ## Subsystem status
 
 | Subsystem | Status |

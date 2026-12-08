@@ -56,9 +56,11 @@ editing.
   `setSelection` command and the `userSelect` values.
 - `react-renderer`: "Event props" adds `onSelectionChange`. Adds an "Imperative
   selection" requirement that shares the `scrollTo` queue.
-- `rendering`: adds selection highlight and caret painting.
-- `app-shell`: adds mapping pointer input (press, drag, double click, shift+press) to
-  selections.
+- `rendering`: "Paint order within a node", "Incremental scene encoding" and
+  "Incremental output matches a full repaint" include the highlight, the caret and
+  selection changes. Adds selection highlight and caret painting.
+- `app-shell`: "Hover" pauses during a selection drag. Adds mapping pointer input
+  (press, drag, double click, shift+press) to selections, and drag capture.
 
 ## Impact
 
@@ -77,6 +79,8 @@ editing.
   imperative queue for `scrollTo` and `setSelection`), `jsx.ts` (`onSelectionChange` on
   `TextProps`), and `index.ts` export.
 - `packages/app-ui`: the details window's count becomes selectable.
-- Overlaps with `add-international-text` in the MODIFIED "Paint and text style
-  properties" block. Whichever change is archived later rebases it. Selection geometry
-  follows bidi visual order once that change lands. parley handles it.
+- Paint caching (ADR-013): a selection change re-encodes only the selected paragraph's
+  root, and the inherited `selectionColor`/`caretColor` add paint marks like `color` does.
+- Text caches and bidi (ADR-015, ADR-016): selection is kept as byte offsets and resolved
+  against the current layout, so cached clones and re-broken lines need no special
+  handling. Highlights follow visual order in mixed-direction lines.

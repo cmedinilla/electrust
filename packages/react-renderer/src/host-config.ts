@@ -64,10 +64,13 @@ export interface Container {
   readonly instances: Map<NodeId, Instance>;
   /** Instances created since the previous commit: the candidates for discarding. */
   created: Array<Instance | TextInstance>;
-  /** `scrollTo` commands, sent after the next commit's mutations or on a microtask. */
-  pendingScrolls: UiCommand[];
-  /** A microtask flush of `pendingScrolls` is already scheduled. */
-  scrollFlushScheduled: boolean;
+  /**
+   * Imperative commands (`scrollTo`, `setSelection`) in call order, sent after the next
+   * commit's mutations or on a microtask.
+   */
+  pendingImperative: UiCommand[];
+  /** A microtask flush of `pendingImperative` is already scheduled. */
+  imperativeFlushScheduled: boolean;
 }
 type HostContext = { insideText: boolean };
 type TimeoutHandle = unknown;
@@ -81,6 +84,7 @@ const EVENT_PROPS: Record<string, EventKind> = {
   onPointerEnter: "pointerEnter",
   onPointerLeave: "pointerLeave",
   onScroll: "scroll",
+  onSelectionChange: "selectionChange",
 };
 export const HANDLER_PROP: Record<EventKind, keyof Props> = {
   click: "onClick",
@@ -89,6 +93,7 @@ export const HANDLER_PROP: Record<EventKind, keyof Props> = {
   pointerEnter: "onPointerEnter",
   pointerLeave: "onPointerLeave",
   scroll: "onScroll",
+  selectionChange: "onSelectionChange",
 };
 
 /** Strips functions/children and announces registered listeners instead. */
@@ -159,6 +164,7 @@ function commandIds(cmd: UiCommand): NodeId[] {
     case "updateProps":
     case "setText":
     case "scrollTo":
+    case "setSelection":
       return [cmd.id];
     case "appendChild":
     case "removeChild":
@@ -192,10 +198,10 @@ function withoutDiscardedWork(c: Container): UiCommand[] {
   });
 }
 
-function flushScrolls(c: Container): void {
-  c.scrollFlushScheduled = false;
-  const batch = c.pendingScrolls;
-  c.pendingScrolls = [];
+function flushImperative(c: Container): void {
+  c.imperativeFlushScheduled = false;
+  const batch = c.pendingImperative;
+  c.pendingImperative = [];
   if (batch.length === 0 || c.closed) return;
   c.bridge.commit(c.window, batch);
 }
@@ -212,17 +218,50 @@ export interface ScrollToOptions {
  * Instances that are not attached to their root are ignored.
  */
 export function scrollTo(instance: unknown, options: ScrollToOptions): void {
-  const target = instance as Instance | null | undefined;
-  if (!target || target.kind === "rawText" || !target.container) return;
-  const c = target.container;
-  if (c.closed || !isAttached(target, c)) return;
+  const target = attachedInstance(instance);
+  if (!target) return;
   const cmd: UiCommand = { op: "scrollTo", id: target.id };
   if (options.x !== undefined) cmd.x = options.x;
   if (options.y !== undefined) cmd.y = options.y;
-  c.pendingScrolls.push(cmd);
-  if (!c.scrollFlushScheduled) {
-    c.scrollFlushScheduled = true;
-    queueMicrotask(() => flushScrolls(c));
+  enqueueImperative(target.container, cmd);
+}
+
+/** A selection range: UTF-16 offsets into the paragraph text, anchor then focus. */
+export interface SelectionRange {
+  start: number;
+  end: number;
+}
+
+/**
+ * Selects `range` of the paragraph rooted at a `<text>` host instance (for example
+ * `ref.current`), or clears its selection with `null`. Offsets are clamped to the text
+ * and snapped to grapheme boundaries natively. No `selectionChange` is sent for it.
+ * Instances that are not attached to their root are ignored.
+ */
+export function setSelection(instance: unknown, range: SelectionRange | null): void {
+  const target = attachedInstance(instance);
+  if (!target) return;
+  const cmd: UiCommand =
+    range === null
+      ? { op: "setSelection", id: target.id }
+      : { op: "setSelection", id: target.id, start: range.start, end: range.end };
+  enqueueImperative(target.container, cmd);
+}
+
+/** `instance` as a host element attached to its open root, or null. */
+function attachedInstance(instance: unknown): (Instance & { container: Container }) | null {
+  const target = instance as Instance | null | undefined;
+  if (!target || target.kind === "rawText" || !target.container) return null;
+  const c = target.container;
+  if (c.closed || !isAttached(target, c)) return null;
+  return target as Instance & { container: Container };
+}
+
+function enqueueImperative(c: Container, cmd: UiCommand): void {
+  c.pendingImperative.push(cmd);
+  if (!c.imperativeFlushScheduled) {
+    c.imperativeFlushScheduled = true;
+    queueMicrotask(() => flushImperative(c));
   }
 }
 
@@ -320,9 +359,9 @@ export const hostConfig: HostConfig<
   prepareForCommit: () => null,
   resetAfterCommit(c) {
     // Scrolls go last, so they apply to the content this commit adds.
-    const batch = [...withoutDiscardedWork(c), ...c.pendingScrolls];
+    const batch = [...withoutDiscardedWork(c), ...c.pendingImperative];
     c.pending = [];
-    c.pendingScrolls = [];
+    c.pendingImperative = [];
     // A closed root's window no longer exists natively: its unmount commit is dropped.
     if (batch.length === 0 || c.closed) return;
     c.bridge.commit(c.window, batch);

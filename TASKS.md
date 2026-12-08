@@ -73,7 +73,7 @@ React sends a batch of nodes to `ui-engine`.
 - [x] Paragraph layout cache keyed by (text, style, max width)
 - [x] Loading bundled fonts (an `@font-face` equivalent in the protocol)
 - [x] Emoji / font fallback / BiDi / CJK
-- [ ] Text selection and caret (groundwork for `<input>`)
+- [x] Text selection and caret (groundwork for `<input>`)
 
 **Exit criterion:** the counter shows "Clicks: N" with crisp glyphs on HiDPI screens and layout matches measurement.
 

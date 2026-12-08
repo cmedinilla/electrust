@@ -45,6 +45,8 @@ pub fn scroll_events(
             button: None,
             scroll_x: Some(change.x),
             scroll_y: Some(change.y),
+            selection_start: None,
+            selection_end: None,
         })
         .collect()
 }
@@ -114,6 +116,8 @@ mod tests {
                 button: None,
                 scroll_x: Some(0.0),
                 scroll_y: Some(120.0),
+                selection_start: None,
+                selection_end: None,
             }]
         );
         // Drained: nothing is reported twice.

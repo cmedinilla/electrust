@@ -223,7 +223,10 @@ export interface Style {
   // Text (shaped by the native text engine)
   color?: Color;
   fontSize?: number;
-  /** Comma-separated family list; generics: system-ui, sans-serif, serif, monospace. */
+  /**
+   * Comma-separated family list; generics: system-ui, sans-serif, serif, monospace, emoji.
+   * Emoji fall back to the system emoji font after the listed families.
+   */
   fontFamily?: string;
   /** 1..1000, "normal" (400) or "bold" (700). */
   fontWeight?: FontWeight;
@@ -232,8 +235,21 @@ export interface Style {
   lineHeight?: number;
   /** Extra advance between characters in logical px (may be negative). */
   letterSpacing?: number;
-  /** Paragraph-level: only read on the outermost `<text>`. */
+  /**
+   * Paragraph-level: only read on the outermost `<text>`. `start`/`end` follow the
+   * paragraph's base direction; `left`/`right` do not.
+   */
   textAlign?: "start" | "end" | "left" | "right" | "center";
+  /**
+   * Paragraph base direction, inherited and read on the outermost `<text>`. `"auto"`
+   * (default) uses the first strong character.
+   */
+  direction?: "ltr" | "rtl" | "auto";
+  /**
+   * BCP 47 language tag (`"ja"`, `"zh-Hant"`, `"ar"`), inherited per span. Picks
+   * language-specific fonts and glyph forms. Malformed tags fail the whole command.
+   */
+  lang?: string;
 }
 
 export type FontWeight = number | "normal" | "bold";

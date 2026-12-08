@@ -31,9 +31,10 @@ pub use paint::{
     RadialSize, VerticalSide,
 };
 pub use style::{
-    AlignItems, Color, ColorParseError, CornerRadii, Dimension, DimensionParseError, Display,
-    Edges, FlexDirection, FontStyle, FontWeight, FontWeightParseError, Inset, JustifyContent,
-    LineHeight, LineHeightParseError, Overflow, Position, Style, TextAlign,
+    AlignItems, Color, ColorParseError, CornerRadii, Dimension, DimensionParseError, Direction,
+    Display, Edges, FlexDirection, FontStyle, FontWeight, FontWeightParseError, Inset,
+    JustifyContent, LanguageTag, LanguageTagParseError, LineHeight, LineHeightParseError, Overflow,
+    Position, Style, TextAlign,
 };
 pub use window::{
     MAIN_WINDOW_ID, WindowEvent, WindowEventKind, WindowId, WindowOptions, WindowSizeError,

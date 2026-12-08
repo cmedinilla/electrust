@@ -72,7 +72,7 @@ React sends a batch of nodes to `ui-engine`.
 - [x] Text style inheritance through nested `<text>`
 - [x] Paragraph layout cache keyed by (text, style, max width)
 - [x] Loading bundled fonts (an `@font-face` equivalent in the protocol)
-- [ ] Emoji / font fallback / BiDi / CJK
+- [x] Emoji / font fallback / BiDi / CJK
 - [ ] Text selection and caret (groundwork for `<input>`)
 
 **Exit criterion:** the counter shows "Clicks: N" with crisp glyphs on HiDPI screens and layout matches measurement.

@@ -121,6 +121,12 @@ pub fn run(
         })
         .context("clicking Details did not open a window with testID=\"details-count\"")?;
     println!("== details window {id} ==\n{}", window.tree.debug_dump());
+    let id = *id;
+    if let Some(offscreen) = &mut offscreen
+        && let Some(window) = windows.get_mut(&id)
+    {
+        offscreen.write(&mut window.tree, "5-details")?;
+    }
 
     for (id, window) in windows.iter() {
         let detached = window.tree.detached_count();

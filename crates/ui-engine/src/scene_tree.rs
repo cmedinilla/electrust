@@ -617,6 +617,7 @@ impl SceneTree {
             italic: self.inherited(id, |s| s.font_style) == Some(core_protocol::FontStyle::Italic),
             line_height: self.inherited(id, |s| s.line_height.map(|l| l.px())),
             letter_spacing: self.inherited(id, |s| s.letter_spacing).unwrap_or(0.0),
+            lang: self.inherited(id, |s| s.lang.as_ref().map(|l| l.as_str().to_owned())),
         }
     }
 
@@ -628,6 +629,7 @@ impl SceneTree {
 
     pub(crate) fn paragraph_source(&self, root: NodeId) -> ParagraphSource {
         let mut source = ParagraphSource {
+            direction: self.inherited(root, |s| s.direction).unwrap_or_default(),
             root_style: self.resolve_span_style(root),
             span_nodes: vec![root],
             ..Default::default()

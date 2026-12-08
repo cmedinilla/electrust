@@ -160,6 +160,7 @@ fn source(
         root_style: root,
         spans,
         span_nodes: Vec::new(),
+        ..ParagraphSource::default()
     }
 }
 
@@ -195,6 +196,10 @@ fn every_shaping_field_is_part_of_the_key() {
             letter_spacing: 0.5,
             ..base.clone()
         },
+        SpanStyle {
+            lang: Some("ja".into()),
+            ..base.clone()
+        },
     ];
     for variant in variants {
         assert_ne!(reference, key(variant.clone()), "{variant:?}");
@@ -204,6 +209,11 @@ fn every_shaping_field_is_part_of_the_key() {
         ShapeKey::new(&source("hello!", base.clone(), Vec::new())),
         "text"
     );
+    let rtl = ParagraphSource {
+        direction: core_protocol::Direction::Rtl,
+        ..source("hello", base.clone(), Vec::new())
+    };
+    assert_ne!(reference, ShapeKey::new(&rtl), "direction");
 
     let bold = SpanStyle {
         font_weight: 700,

@@ -283,6 +283,22 @@ the shaping cache, since cached layouts may have resolved a family to a fallback
 `SceneTree::text_builds()` counts shaping passes and `text_line_breaks()` counts breaking
 passes, so tests can check that work was skipped.
 
+**ADR-016: international text.** `direction` is paragraph-level, because parley takes one
+base direction per layout. Unlike `textAlign`, it is inherited (as in CSS), so it is
+resolved from the paragraph root and its ancestors, and it is part of the shape key. The
+default `auto` (first strong character) keeps the earlier behavior instead of CSS's
+`ltr`. `lang` is per span: `core-protocol` checks only the BCP 47 shape, and the text
+engine passes it to parley as a locale for Han unification and language-specific
+shaping. parley keeps only language, script and region, so a tag it cannot keep is
+logged and ignored rather than rejected. The implicit `emoji` family comes from parley
+itself: it queries the span's families and then the `emoji` generic for every emoji
+cluster. Appending `emoji` to every family list would also pull digits, `#` and `*` into
+the emoji font. Color glyphs (COLR, sbix, CBDT) are drawn by Vello in their own colors,
+so the brush alpha that fades outline spans does not reach them: a color-font run in a
+span with opacity below 1 is drawn opaque into its own layer at that opacity. Tests that
+need system fonts (emoji, Arabic, CJK) skip with a message when none covers the text;
+Ubuntu CI installs Noto Color Emoji and Noto CJK so they run there too.
+
 ## Subsystem status
 
 | Subsystem | Status |

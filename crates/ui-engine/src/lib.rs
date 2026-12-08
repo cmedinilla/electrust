@@ -36,6 +36,8 @@ mod font_tests;
 #[cfg(test)]
 mod grid_tests;
 #[cfg(test)]
+mod intl_text_tests;
+#[cfg(test)]
 mod paint_tests;
 #[cfg(test)]
 mod position_tests;

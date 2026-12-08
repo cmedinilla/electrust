@@ -62,8 +62,8 @@ None.
 - `crates/core-protocol/src/style.rs`: `Direction` enum and `lang: Option<String>` with a
   BCP 47 shape check. Wire tests. `protocol.ts` mirror.
 - `crates/ui-engine/src/text.rs`: `SpanStyle.lang`, `ParagraphSource.direction`,
-  `StyleProperty::Locale`, `builder.set_base_direction`, and the implicit `emoji` generic
-  appended to family lists. `scene_tree.rs`: inheritance of the new properties, and
+  `StyleProperty::Locale` and `builder.set_base_direction`. The implicit `emoji` generic
+  comes from parley's font selection for emoji clusters. `scene_tree.rs`: inheritance of the new properties, and
   re-shape triggers for them.
 - `crates/ui-engine/src/paint.rs`: color glyph runs. Vello's `draw_glyphs` already
   handles COLR and bitmap fonts. The work is making span opacity apply to them (a layer

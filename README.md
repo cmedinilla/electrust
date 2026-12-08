@@ -116,7 +116,9 @@ unmounts (effect cleanups run); closing the main window quits the app.
 `borderTopRightRadius`, `borderBottomRightRadius`, `borderBottomLeftRadius`,
 `borderWidth`, `borderColor` (a color or a gradient), `boxShadow`, `opacity`, `overflow`
 (`"visible"`, `"hidden"` or `"scroll"`), `color`, `fontSize`, `fontFamily`,
-`fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`. Dimensions take
+`fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `direction`
+(`"ltr"`, `"rtl"` or `"auto"`, per paragraph) and `lang` (a BCP 47 tag such as `"ja"`,
+per span). Dimensions take
 numbers (logical px), `"50%"` or `"auto"`. Colors take `#rgb`, `#rgba`, `#rrggbb` or
 `#rrggbbaa`.
 

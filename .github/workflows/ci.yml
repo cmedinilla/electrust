@@ -68,10 +68,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # fontique's default `system` feature links libfontconfig at build time.
+      # fontique's default `system` feature links libfontconfig at build time. The emoji and
+      # CJK fonts let the international text tests in ui-engine run instead of skipping.
       - name: Install Linux system libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev pkg-config
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev pkg-config fonts-noto-color-emoji fonts-noto-cjk
 
       - uses: dtolnay/rust-toolchain@stable
         with:

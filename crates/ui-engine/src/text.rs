@@ -19,11 +19,11 @@ use std::hash::Hash;
 use std::ops::Range;
 use std::time::Instant;
 
-use core_protocol::{FontFace, NodeId, TextAlign};
+use core_protocol::{Direction, FontFace, NodeId, TextAlign};
 use parley::fontique::{self, Blob, Collection, CollectionOptions, FontInfoOverride};
 use parley::{
-    Alignment, AlignmentOptions, FontContext, FontFamily, FontStyle, FontWeight, Layout,
-    LayoutContext, LineHeight, StyleProperty,
+    Alignment, AlignmentOptions, BaseDirection, FontContext, FontFamily, FontStyle, FontWeight,
+    Language, Layout, LayoutContext, LineHeight, StyleProperty,
 };
 use taffy::{AvailableSpace, Size};
 
@@ -46,6 +46,8 @@ pub(crate) struct SpanStyle {
     /// Absolute line height in px; `None` = the font's natural line height.
     pub line_height: Option<f32>,
     pub letter_spacing: f32,
+    /// BCP 47 tag from `lang`; `None` = no language.
+    pub lang: Option<String>,
 }
 
 impl Default for SpanStyle {
@@ -57,6 +59,7 @@ impl Default for SpanStyle {
             italic: false,
             line_height: None,
             letter_spacing: 0.0,
+            lang: None,
         }
     }
 }
@@ -70,6 +73,7 @@ struct StyleKey {
     italic: bool,
     line_height: Option<u32>,
     letter_spacing: u32,
+    lang: Option<String>,
 }
 
 impl From<&SpanStyle> for StyleKey {
@@ -82,6 +86,7 @@ impl From<&SpanStyle> for StyleKey {
             italic,
             line_height,
             letter_spacing,
+            lang,
         } = style;
         Self {
             font_size: font_size.to_bits(),
@@ -90,6 +95,7 @@ impl From<&SpanStyle> for StyleKey {
             italic: *italic,
             line_height: line_height.map(f32::to_bits),
             letter_spacing: letter_spacing.to_bits(),
+            lang: lang.clone(),
         }
     }
 }
@@ -99,6 +105,7 @@ impl From<&SpanStyle> for StyleKey {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct ShapeKey {
     text: String,
+    direction: Direction,
     root: StyleKey,
     spans: Vec<(Range<usize>, StyleKey)>,
 }
@@ -107,6 +114,7 @@ impl ShapeKey {
     pub(crate) fn new(source: &ParagraphSource) -> Self {
         Self {
             text: source.text.clone(),
+            direction: source.direction,
             root: StyleKey::from(&source.root_style),
             spans: source
                 .spans
@@ -128,6 +136,8 @@ struct CachedShape {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ParagraphSource {
     pub text: String,
+    /// Base direction, resolved from the paragraph root and its ancestors.
+    pub direction: Direction,
     pub root_style: SpanStyle,
     /// Nested spans in pre-order (outer before inner), so inner styles win.
     pub spans: Vec<(Range<usize>, SpanStyle)>,
@@ -367,6 +377,11 @@ impl TextEngine {
         self.ensure_fonts();
         let fonts = self.fonts.as_mut().expect("initialized above");
         let mut builder = self.layouts.ranged_builder(fonts, &source.text, 1.0, false);
+        builder.set_base_direction(match source.direction {
+            Direction::Ltr => BaseDirection::Ltr,
+            Direction::Rtl => BaseDirection::Rtl,
+            Direction::Auto => BaseDirection::Auto,
+        });
         for prop in properties(&source.root_style) {
             builder.push_default(prop);
         }
@@ -491,7 +506,7 @@ fn no_wrap_guard(width: f32, max_content: f32) -> f32 {
     }
 }
 
-fn properties(style: &SpanStyle) -> [StyleProperty<'static, u32>; 6] {
+fn properties(style: &SpanStyle) -> [StyleProperty<'static, u32>; 7] {
     [
         StyleProperty::FontSize(style.font_size),
         StyleProperty::FontFamily(FontFamily::Source(Cow::Owned(style.font_family.clone()))),
@@ -506,5 +521,19 @@ fn properties(style: &SpanStyle) -> [StyleProperty<'static, u32>; 6] {
             None => LineHeight::MetricsRelative(1.0),
         }),
         StyleProperty::LetterSpacing(style.letter_spacing),
+        StyleProperty::Locale(style.lang.as_deref().and_then(language)),
     ]
+}
+
+/// parley's language for a structurally valid BCP 47 tag. parley keeps only language,
+/// script and region, so longer tags are cut to that prefix; tags it still rejects are
+/// treated as unset.
+fn language(tag: &str) -> Option<Language> {
+    match Language::parse(tag).or_else(|_| Language::parse_prefix(tag).map(|(lang, _)| lang)) {
+        Ok(lang) => Some(lang),
+        Err(err) => {
+            tracing::debug!("lang {tag:?} ignored: {err:?}");
+            None
+        }
+    }
 }

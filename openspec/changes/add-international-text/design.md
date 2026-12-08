@@ -53,18 +53,22 @@ because ICU's grammar is stricter than ours.
 `SpanStyle.lang: Option<String>` is pushed as `StyleProperty::Locale`. It becomes part of
 the shape key automatically, because the key is derived from `SpanStyle`.
 
-### Implicit `emoji` in every family list
+### Implicit `emoji` in every family list (provided by parley)
 
-`properties()` builds `FontFamily::Source("<family>, emoji")`, unless the list already
-names `emoji`. Putting it last in the explicit list (before fontique's script fallback)
-matches browsers: emoji pick the color font even when a text font has monochrome
-outlines for some emoji codepoints (for example `✅` in some sans fonts). parley's
-cluster segmentation already keeps emoji sequences together. The family only decides
-which font they come from.
+parley 0.14 already queries the span's families followed by `GenericFamily::Emoji` for
+every emoji cluster (`select_font` in `parley/src/shape/mod.rs`), and its cluster
+segmentation keeps emoji sequences together. That is the specified order, so the engine
+appends nothing. Tests pin the behavior so that a parley upgrade cannot drop it silently.
+
+Discovered during implementation: the first plan was to append `, emoji` to every family
+list in `properties()`. That is redundant for emoji, and harmful for the other clusters,
+because emoji fonts also map digits, `#` and `*` (keycap bases) and would join their
+fallback chain. Listed families still come first, so a listed text font that has a
+monochrome outline for an emoji keeps it, as in the specified order.
 
 Alternative considered: relying on script fallback alone. Emoji are script `Zyyy`
-(Common), so fallback keeps them in the span's font whenever it has any outline for them.
-That is the "monochrome or notdef" bug this change fixes.
+(Common), so fallback keeps them in the span's font whenever it has any outline for them,
+and otherwise picks any covering font, not necessarily the color one.
 
 ### Span opacity for color glyphs
 
@@ -93,10 +97,9 @@ covers color glyphs with no change.
 - [Installing Noto CJK on Ubuntu CI adds time] → only in the job that runs `cargo test`.
   The packages are cached by the runner image's apt mirror. If it is too slow, drop it
   and rely on the macOS job.
-- [Appending `emoji` changes fallback for symbols like `©` or `→`] → these have
-  text-presentation defaults. fontique only switches to the emoji family when the
-  earlier families lack the glyph, so text fonts keep them. Covered by a test that `→` in
-  a Latin family stays in that family.
+- [The emoji family takes over symbols like `©` or `→`] → these are not emoji
+  clusters (text presentation by default), so parley does not add the emoji family for
+  them. Covered by a test that `→` in a Latin family stays in that family.
 - [ICU language parsing increases binary size] → parley already depends on
   `icu_locale_core`, so there is no new dependency.
 - [Bitmap emoji (sbix/CBDT) are raster images] → drawn by Vello at the nearest strike

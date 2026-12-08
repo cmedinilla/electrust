@@ -434,10 +434,27 @@ impl SceneTree {
                     .get(glyph_run.style().brush as usize)
                     .copied()
                     .unwrap_or(root);
+                let opacity = self.inline_opacity(span_node, root);
+                // Color glyphs ignore the brush, so brush alpha cannot fade them: draw
+                // the run opaque into a layer blended at the span's opacity instead.
+                let faded_layer = opacity < 1.0 && is_color_font(run.font());
                 let color = to_vello(
                     self.resolved_color(span_node),
-                    self.inline_opacity(span_node, root),
+                    if faded_layer { 1.0 } else { opacity },
                 );
+                if faded_layer {
+                    // Generous bounds: emoji often overflow the line box.
+                    let size = run.font_size() as f64;
+                    let x = glyph_run.offset() as f64;
+                    let baseline = glyph_run.baseline() as f64;
+                    let bounds = Rect::new(
+                        x - size,
+                        baseline - 2.0 * size,
+                        x + glyph_run.advance() as f64 + size,
+                        baseline + size,
+                    );
+                    scene.push_layer(Fill::NonZero, Mix::Normal, opacity, transform, &bounds);
+                }
                 coords.clear();
                 coords.extend(run.normalized_coords().iter().map(|c| c.to_bits()));
                 let synthesis = run.synthesis();
@@ -463,7 +480,22 @@ impl SceneTree {
                         y: g.y,
                     }),
                 );
+                if faded_layer {
+                    scene.pop_layer();
+                }
             }
         }
     }
+}
+
+/// Whether Vello draws this font's glyphs in their own colors (COLR/CPAL or embedded
+/// bitmaps): the same check as `vello::Scene::draw_glyphs`. Unreadable fonts count as
+/// outline fonts.
+fn is_color_font(font: &vello::peniko::FontData) -> bool {
+    use skrifa::MetadataProvider;
+    use skrifa::raw::TableProvider;
+    let Ok(font) = skrifa::FontRef::from_index(font.data.data(), font.index) else {
+        return false;
+    };
+    font.colr().is_ok() && font.cpal().is_ok() || !font.bitmap_strikes().is_empty()
 }

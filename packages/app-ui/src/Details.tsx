@@ -38,6 +38,11 @@ function Details() {
       <text testID="details-count" style={{ fontSize: 32, color: theme.text }}>
         {count}
       </text>
+      {/* Mixed scripts: bidi (Arabic), Han glyphs picked for Japanese, and a color emoji. */}
+      <text style={{ fontSize: 14, color: theme.muted }}>
+        Hello <text style={{ fontWeight: "bold" }}>مرحبا</text>{" "}
+        <text style={{ lang: "ja" }}>日本語</text> 👋
+      </text>
     </box>
   );
 }

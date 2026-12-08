@@ -268,6 +268,21 @@ family shadows an installed font of the same name. Registering marks every parag
 dirty, so text shaped earlier with a fallback is re-shaped. Load errors are logged, never
 fatal, in line with invariant 8.
 
+**ADR-015: text caches.** The TASKS item asks for a cache keyed by (text, style, max
+width). Shaping does not depend on width, so `ui-engine/src/text.rs` splits that key in
+two. The **shaping cache** (one per window's text engine, 1024 entries, least recently
+used evicted) maps a `ShapeKey` (the text plus the shaping style of the root and of each
+span, with its byte range) to a shaped layout broken with no width limit. Paragraphs with
+the same key, including one that React destroys and creates again, clone that layout
+instead of shaping. Glyph runs carry brush *indices*, and colors and opacity are resolved
+per node at paint time, so they are not part of the key. The **line-break memo** lives in
+each paragraph: it keeps the sizes measured at its last four widths, and the width and
+alignment its lines are currently broken at. parley aligns lines while breaking them, so
+the final break after layout is skipped only when both match. Registering a font clears
+the shaping cache, since cached layouts may have resolved a family to a fallback.
+`SceneTree::text_builds()` counts shaping passes and `text_line_breaks()` counts breaking
+passes, so tests can check that work was skipped.
+
 ## Subsystem status
 
 | Subsystem | Status |

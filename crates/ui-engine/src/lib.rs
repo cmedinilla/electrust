@@ -42,4 +42,6 @@ mod position_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]
+mod text_cache_tests;
+#[cfg(test)]
 mod text_tests;

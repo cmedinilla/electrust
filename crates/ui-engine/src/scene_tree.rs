@@ -262,6 +262,11 @@ impl SceneTree {
         }
     }
 
+    /// Number of line-breaking passes so far (cache and memo hits do not count).
+    pub fn text_line_breaks(&self) -> u64 {
+        self.text.line_breaks()
+    }
+
     /// Applies a whole React commit. Invalid commands are skipped (and reported) so a
     /// single bad mutation cannot take the whole UI down.
     pub fn apply_batch(&mut self, batch: &[UiCommand]) -> Vec<EngineError> {
@@ -513,6 +518,24 @@ impl SceneTree {
         self.dirty_paragraphs.extend(roots);
         self.layout_dirty = true;
         Ok(())
+    }
+
+    /// A tree whose shaping cache holds at most `capacity` layouts.
+    #[cfg(test)]
+    pub(crate) fn with_shape_cache_capacity(source: FontSource, capacity: usize) -> Self {
+        let mut tree = Self::with_font_source(source);
+        tree.text = TextEngine::with_shape_cache_capacity(source, capacity);
+        tree
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text_engine_mut(&mut self) -> &mut TextEngine {
+        &mut self.text
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shape_cache_len(&self) -> usize {
+        self.text.shape_cache_len()
     }
 
     #[cfg(test)]

@@ -70,7 +70,7 @@ React sends a batch of nodes to `ui-engine`.
 - [x] Draw glyphs with `Scene::draw_glyphs` (system fonts via `fontique`)
 - [x] Properties: `fontFamily`, `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `color`
 - [x] Text style inheritance through nested `<text>`
-- [ ] Paragraph layout cache keyed by (text, style, max width)
+- [x] Paragraph layout cache keyed by (text, style, max width)
 - [x] Loading bundled fonts (an `@font-face` equivalent in the protocol)
 - [ ] Emoji / font fallback / BiDi / CJK
 - [ ] Text selection and caret (groundwork for `<input>`)

@@ -584,3 +584,89 @@ fn hidden_nested_text_drops_its_runs() {
     tree.compute_layout(VIEWPORT).unwrap();
     assert_eq!(tree.paragraph(1).unwrap().text(), "Hello cruel world");
 }
+
+// ---- layout matches measurement (Phase 3 exit criterion) ----
+
+/// Text #2 (run #3) in a column #1 of `width` px, measured with the Inter fixture so
+/// the metrics are the same on every OS.
+fn inter_tree(width: f32, content: &str) -> SceneTree {
+    let mut tree = SceneTree::with_font_source(FontSource::Empty);
+    let face = core_protocol::FontFace {
+        family: "Inter".to_owned(),
+        src: "fonts/test.ttf".to_owned(),
+        weight: None,
+        style: None,
+    };
+    let font = include_bytes!("../testdata/fonts/InterSubset-Regular.ttf");
+    tree.register_font(&crate::FontData::new(font.to_vec()), &face)
+        .unwrap();
+    let content = serde_json::to_string(content).unwrap();
+    apply(
+        &mut tree,
+        &format!(
+            r#"[
+            {{"op":"createNode","id":1,"kind":"box","props":{{"style":{{"width":{width},"alignItems":"flex-start"}}}}}},
+            {{"op":"createNode","id":2,"kind":"text","props":{{"style":{{"fontFamily":"Inter","fontSize":16}}}}}},
+            {{"op":"createNode","id":3,"kind":"rawText"}},
+            {{"op":"setText","id":3,"text":{content}}},
+            {{"op":"appendChild","parent":2,"child":3}},
+            {{"op":"appendChild","parent":1,"child":2}},
+            {{"op":"appendChild","parent":0,"child":1}}
+        ]"#
+        ),
+    );
+    tree.compute_layout(VIEWPORT).unwrap();
+    tree
+}
+
+/// The box Taffy gives the paragraph is the size parley measured, rounded up to whole
+/// logical px (so breaking again at the box width keeps the same lines), and every
+/// line parley broke fits inside it.
+fn assert_layout_matches_measurement(tree: &SceneTree) {
+    let paragraph = tree.paragraph(2).unwrap();
+    let rect = tree.content_rect(2).unwrap();
+    assert!(paragraph.width() > 0.0, "the fixture produced no glyphs");
+    assert_eq!(
+        rect.width,
+        paragraph.width().ceil(),
+        "box width {} vs measured {}",
+        rect.width,
+        paragraph.width()
+    );
+    assert_eq!(
+        rect.height,
+        paragraph.height().ceil(),
+        "box height {} vs measured {}",
+        rect.height,
+        paragraph.height()
+    );
+    for line in paragraph.layout.lines() {
+        let metrics = line.metrics();
+        // Trailing whitespace hangs past the line end, as in CSS; it draws nothing.
+        let inked = metrics.advance - metrics.hanging_advance;
+        assert!(
+            metrics.offset + inked <= rect.width + 0.01,
+            "a line ({} + {inked}) overflows the box ({})",
+            metrics.offset,
+            rect.width
+        );
+        assert!(metrics.block_max_coord <= rect.height + 0.01);
+    }
+}
+
+#[test]
+fn counter_label_box_matches_its_measurement() {
+    for clicks in ["Clicks: 0", "Clicks: 7", "Clicks: 12345"] {
+        let tree = inter_tree(400.0, clicks);
+        assert_eq!(tree.paragraph(2).unwrap().line_count(), 1, "{clicks}");
+        assert_layout_matches_measurement(&tree);
+    }
+}
+
+#[test]
+fn wrapped_paragraph_box_matches_its_measurement() {
+    let tree = inter_tree(120.0, "Clicks: 12345 and some more words to wrap");
+    assert!(tree.paragraph(2).unwrap().line_count() > 1);
+    assert!(tree.content_rect(2).unwrap().width <= 120.0);
+    assert_layout_matches_measurement(&tree);
+}

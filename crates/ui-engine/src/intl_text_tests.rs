@@ -38,6 +38,32 @@ fn system_tree() -> SceneTree {
     SceneTree::with_font_source(FontSource::System)
 }
 
+/// System fonts plus the Inter fixture, which has no emoji: an emoji in an `Inter` span
+/// always falls back. The default family cannot be used for that, because some system
+/// text fonts (DejaVu Sans on Linux) have monochrome outlines for emoji and, being
+/// listed first, keep them.
+fn system_tree_with_inter() -> SceneTree {
+    let mut tree = system_tree();
+    let face = FontFace {
+        family: "Inter".to_owned(),
+        src: "fonts/test.ttf".to_owned(),
+        weight: None,
+        style: None,
+    };
+    tree.register_font(&FontData::new(REGULAR.to_vec()), &face)
+        .unwrap();
+    tree
+}
+
+/// The installed emoji font (the `emoji` generic family) and the glyphs it shapes
+/// `text` with.
+fn emoji_font_for(text: &str) -> (FontKey, Vec<u32>) {
+    let mut tree = system_tree();
+    paragraph(&mut tree, "", r#","fontFamily":"emoji""#, text);
+    let (font, glyphs, _) = cluster_at(layout(&tree), 0).expect("emoji cluster");
+    (font, glyphs)
+}
+
 fn apply(tree: &mut SceneTree, json: &str) {
     let batch: UiBatch = serde_json::from_str(json).unwrap();
     let errors = tree.apply_batch(&batch);
@@ -331,7 +357,13 @@ fn covered(text: &str, style: &str, what: &str) -> bool {
 #[test]
 fn family_emoji() {
     let family = "👩\u{200d}👩\u{200d}👧";
-    if !covered(family, "", "emoji") {
+    if !covered(family, r#","fontFamily":"emoji""#, "emoji") {
+        return;
+    }
+    // Some emoji fonts (older Segoe UI Emoji on Windows Server) lack this sequence.
+    let (emoji_font, emoji_glyphs) = emoji_font_for(family);
+    if emoji_glyphs.len() != 1 {
+        eprintln!("skipped: the installed emoji font does not join {family}");
         return;
     }
     let mut tree = system_tree();
@@ -341,6 +373,8 @@ fn family_emoji() {
     assert_eq!(len, family.len(), "the whole sequence is one cluster");
     assert_eq!(glyphs.len(), 1, "{glyphs:?}");
     assert_ne!(glyphs[0], 0);
+    let (font, ..) = cluster_at(layout(&tree), 1).unwrap();
+    assert_eq!(font, emoji_font, "shaped with the emoji font");
 }
 
 #[test]
@@ -348,13 +382,11 @@ fn emoji_as_a_named_family() {
     if !covered("😀", "", "emoji") {
         return;
     }
-    let mut fallback = system_tree();
-    paragraph(&mut fallback, "", "", "😀");
-    let mut named = system_tree();
-    paragraph(&mut named, "", r#","fontFamily":"emoji""#, "😀");
-    let (expected, ..) = cluster_at(layout(&fallback), 0).unwrap();
-    let (font, ..) = cluster_at(layout(&named), 0).unwrap();
-    assert_eq!(font, expected);
+    // Fallback from a family without emoji reaches the same font as naming `emoji`.
+    let mut fallback = system_tree_with_inter();
+    paragraph(&mut fallback, "", r#","fontFamily":"Inter""#, "😀");
+    let (font, ..) = cluster_at(layout(&fallback), 0).unwrap();
+    assert_eq!(font, emoji_font_for("😀").0);
 }
 
 #[test]
@@ -363,15 +395,7 @@ fn emoji_in_a_latin_family() {
         return;
     }
     // Inter from the fixture, system fonts for fallback.
-    let mut tree = system_tree();
-    let face = FontFace {
-        family: "Inter".to_owned(),
-        src: "fonts/test.ttf".to_owned(),
-        weight: None,
-        style: None,
-    };
-    tree.register_font(&FontData::new(REGULAR.to_vec()), &face)
-        .unwrap();
+    let mut tree = system_tree_with_inter();
     let text = "ok 👍🏽";
     paragraph(&mut tree, "", r#","fontFamily":"Inter""#, text);
     let (inter, ..) = cluster_at(layout(&tree), 0).unwrap();
@@ -425,9 +449,7 @@ fn arrow_in_a_latin_family_stays_in_that_family() {
     if !covered("😀", "", "emoji") {
         return;
     }
-    let mut emoji = system_tree();
-    paragraph(&mut emoji, "", "", "😀");
-    let (emoji_font, ..) = cluster_at(layout(&emoji), 0).unwrap();
+    let (emoji_font, _) = emoji_font_for("😀");
     let mut tree = system_tree();
     paragraph(&mut tree, "", "", "a→b");
     let (latin, ..) = cluster_at(layout(&tree), 0).unwrap();
@@ -551,13 +573,15 @@ fn faded_emoji_span() {
     if !covered("😀", "", "emoji") {
         return;
     }
+    // In an `Inter` span the emoji falls back to the color emoji font.
     let clips = |span_style: &str| {
-        let mut tree = system_tree();
-        paragraph_with_span(&mut tree, span_style, "a ", "😀");
+        let mut tree = system_tree_with_inter();
+        let span_style = format!(r#""fontFamily":"Inter"{span_style}"#);
+        paragraph_with_span(&mut tree, &span_style, "a ", "😀");
         begin_clips(&painted(&mut tree))
     };
     assert_eq!(
-        clips(r#""opacity":0.5"#),
+        clips(r#","opacity":0.5"#),
         clips("") + 1,
         "one layer for the faded run"
     );

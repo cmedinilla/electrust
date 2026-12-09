@@ -14,6 +14,7 @@
     "start": "pnpm build && cargo run -p app-shell",
     "start:debug": "pnpm build && ELECTRUST_DUMP_TREE=1 cargo run -p app-shell",
     "smoke": "pnpm build && cargo run -p app-shell -- --headless",
+    "bench": "cargo bench -p ui-engine",
     "check": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm typecheck && pnpm test && pnpm spec:validate",
     "spec": "openspec list --specs",
     "spec:validate": "openspec validate --all --strict"

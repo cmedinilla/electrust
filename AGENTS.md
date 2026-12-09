@@ -17,6 +17,7 @@ pnpm build                           # bundle → packages/app-ui/dist/app.js (t
 pnpm check                           # fmt --check + clippy -D warnings + cargo test + tsc + pnpm test + spec validation
 pnpm test                            # React renderer tests (vitest, fake bridge in packages/react-renderer/test)
 pnpm smoke                           # e2e without a GPU: build + `electrust --headless`
+pnpm bench                           # Criterion benchmarks of ui-engine (`pnpm bench -- --test` runs each once)
 cargo test -p <crate>                # one crate's tests
 cargo run -p app-shell               # window (run `pnpm build` first)
 ELECTRUST_DUMP_TREE=1 cargo run -p app-shell   # prints the scene tree

@@ -42,6 +42,9 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+# Benchmarks (dev-only)
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
 [profile.dev.package."*"]
 # Dependencies (V8 glue, vello shaders, taffy) are far faster with optimizations on.
 opt-level = 2

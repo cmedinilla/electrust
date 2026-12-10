@@ -52,7 +52,8 @@ React sends a batch of nodes to `ui-engine`.
 - [x] `display: none` (and use it in `hideInstance` instead of opacity 0)
 - [x] Per-corner radii, shadows (`boxShadow` with Vello blur), gradients
 - [x] Damage tracking: re-encode only dirty subtrees (a `Scene` per node + `append`)
-- [ ] Benchmarks (`criterion`): `apply_batch` + layout of 10k nodes
+- [x] Benchmarks (`criterion`): `apply_batch` + layout of 10k nodes (`pnpm bench`)
+- [ ] Make `apply_batch` linear: `SceneTree::insert` scans every dirty paragraph on each `appendChild` (10k-node `list` batch: 275 ms vs 2.8 ms at 1k, `bench/README.md`)
 - [ ] Cut GPU memory: Vello/wgpu buffers are ~173 MB of the demo's ~218 MB footprint on macOS (`python3 bench/measure.py`)
 - [ ] Handle `device lost` and surface re-creation
 

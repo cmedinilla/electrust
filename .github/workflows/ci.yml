@@ -87,6 +87,31 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      # rusty_v8's build script downloads its static lib to OUT_DIR/../../../gn_out, which
+      # rust-cache deletes before saving. When a dependency change makes cargo recompile the
+      # v8 crate, its build script still looks fresh, is not re-run, and linking fails
+      # without the lib. So the lib gets its own cache, keyed by the v8 version.
+      # Paths cover both cargo target layouts: the legacy one (target/debug/gn_out,
+      # target/debug/build/v8-<hash>, target/debug/.fingerprint/v8-<hash>) and the
+      # build-dir layout of newer cargo (target/debug/build/gn_out,
+      # target/debug/build/v8/<hash>/ holding fingerprint and out).
+      - name: V8 version
+        id: v8
+        shell: bash
+        run: echo "version=$(awk '/^name = "v8"$/ { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: v8-lib
+        with:
+          path: |
+            target/debug/gn_out
+            target/debug/build/gn_out
+          key: rusty-v8-${{ runner.os }}-${{ steps.v8.outputs.version }}
+      # Without the lib, force the build script to run again so it downloads it.
+      - name: Re-run the v8 build script
+        if: steps.v8-lib.outputs.cache-hit != 'true'
+        shell: bash
+        run: rm -rf target/debug/build/v8-* target/debug/.fingerprint/v8-* target/debug/build/v8
+
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -98,3 +123,11 @@ jobs:
       - run: cargo test --workspace
       # Vite build + `electrust --headless`: the only JS -> Rust -> layout -> hit-test -> JS run.
       - run: pnpm smoke
+
+      - if: github.ref == 'refs/heads/main' && steps.v8-lib.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            target/debug/gn_out
+            target/debug/build/gn_out
+          key: rusty-v8-${{ runner.os }}-${{ steps.v8.outputs.version }}

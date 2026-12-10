@@ -53,6 +53,7 @@ pnpm start          # builds the bundle and opens the window
 | `pnpm dev` | `vite build --watch` (native hot reload arrives in Phase 5) |
 | `pnpm check` | `fmt` + `clippy -D warnings` + `cargo test` + `tsc` + `pnpm test` + spec validation |
 | `pnpm spec` | Lists the OpenSpec capability specs |
+| `pnpm bench` | Criterion benchmarks of `ui-engine` (commit, layout, paint of 1k/10k nodes; see `bench/README.md`) |
 
 To run a different bundle: `cargo run -p app-shell -- path/to/app.js` or
 `ELECTRUST_BUNDLE=path/to/app.js`. For more logs, set `RUST_LOG=debug` (this includes JS `console.*` output).

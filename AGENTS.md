@@ -118,6 +118,8 @@ deno_core 0.413 · winit 0.30 · taffy 0.16 · vello 0.12 (wgpu 30) · React 19.
 react-reconciler 0.34 · Vite 8 · TypeScript 7 · parley 0.14 · Rust ≥ 1.96.
 Before a major bump, check the real API in `~/.cargo/registry/src/` or
 `node_modules/@types/*`. These libraries change often and online docs tend to lag behind.
+`vello_encoding` is vendored and patched in `vendor/` (see `vendor/README.md`): replace
+it on every `vello` bump.
 
 ## Git
 

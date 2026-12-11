@@ -25,3 +25,6 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+# Generated benchmark trees for the GPU stress test (`stress_tests.rs`).
+ui-engine = { workspace = true, features = ["bench-scenes"] }
+skrifa.workspace = true

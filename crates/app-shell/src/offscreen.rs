@@ -10,7 +10,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow};
-use ui_engine::{SceneTree, Viewport};
+use ui_engine::Viewport;
 use vello::util::{DeviceHandle, RenderContext};
 use vello::wgpu;
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, Scene};
@@ -27,12 +27,12 @@ pub struct Offscreen {
     dir: PathBuf,
     width: u32,
     height: u32,
-    scale: f64,
 }
 
 impl Offscreen {
     pub fn new(dir: &Path, viewport: Viewport, scale: f64) -> anyhow::Result<Self> {
         std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+        crate::gpu_budget::configure();
         let mut context = RenderContext::new();
         let device_id = pollster::block_on(context.device(None))
             .context("no compatible GPU adapter for offscreen rendering")?;
@@ -53,15 +53,13 @@ impl Offscreen {
             dir: dir.to_owned(),
             width: (viewport.width as f64 * scale).round() as u32,
             height: (viewport.height as f64 * scale).round() as u32,
-            scale,
         })
     }
 
-    /// Paints `tree` (which updates its paint cache) and writes it to `<dir>/<name>.png`.
-    pub fn write(&mut self, tree: &mut SceneTree, name: &str) -> anyhow::Result<PathBuf> {
-        let mut scene = Scene::new();
-        tree.paint(&mut scene, self.scale);
-        let pixels = self.render(&scene)?;
+    /// Renders `scene`, painted at the scale given to [`Offscreen::new`], to
+    /// `<dir>/<name>.png`.
+    pub fn write(&mut self, scene: &Scene, name: &str) -> anyhow::Result<PathBuf> {
+        let pixels = self.pixels(scene)?;
         let path = self.dir.join(format!("{name}.png"));
         let file =
             File::create(&path).with_context(|| format!("cannot write {}", path.display()))?;
@@ -74,7 +72,7 @@ impl Offscreen {
     }
 
     /// Renders `scene` and returns tightly packed RGBA8 rows.
-    fn render(&mut self, scene: &Scene) -> anyhow::Result<Vec<u8>> {
+    pub fn pixels(&mut self, scene: &Scene) -> anyhow::Result<Vec<u8>> {
         let DeviceHandle { device, queue, .. } = &self.context.devices[self.device_id];
         let (width, height) = (self.width, self.height);
         let size = wgpu::Extent3d {

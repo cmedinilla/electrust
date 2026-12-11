@@ -5,6 +5,9 @@
 //! With `--render-png <dir>` it also renders the initial frame and the frame after the
 //! clicks, with the dots row hidden and shown again, and with the list scrolled, to PNG
 //! files through the real Vello/WGPU path (this one needs a GPU).
+//!
+//! At each of those steps it also checks, without a GPU, that the frame's estimated
+//! rasterization work fits the GPU bump buffers (`gpu_budget`).
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -18,8 +21,10 @@ use core_protocol::{
 };
 use js_runtime::{HostMessage, JsLoopState, UiRuntime};
 use ui_engine::{SceneTree, Viewport};
+use vello::Scene;
 
 use crate::fonts::FontStore;
+use crate::gpu_budget::{self, Work};
 use crate::input::{PointerInput, selection_events};
 use crate::offscreen::Offscreen;
 use crate::scroll::{LINE_HEIGHT, scroll_events};
@@ -79,14 +84,13 @@ pub fn run(
         fonts,
     };
     let main_viewport = windows[&MAIN_WINDOW_ID].viewport;
+    gpu_budget::configure();
     let mut offscreen = render_png
         .map(|dir| Offscreen::new(dir, main_viewport, PNG_SCALE))
         .transpose()?;
     settle(tokio, runtime, &mut windows)?;
     println!("== initial render ==\n{}", main(&windows).debug_dump());
-    if let Some(offscreen) = &mut offscreen {
-        offscreen.write(main_mut(&mut windows)?, "0-initial")?;
-    }
+    snapshot(offscreen.as_mut(), main_mut(&mut windows)?, "0-initial")?;
 
     let target = find_by_test_id(main(&windows), "button:Increment")
         .context("no node with testID=\"button:Increment\" (is this the demo app?)")?;
@@ -98,9 +102,11 @@ pub fn run(
         println!("after click #{i}: progress-fill = {fill:?}");
     }
     println!("== after 3 clicks ==\n{}", main(&windows).debug_dump());
-    if let Some(offscreen) = &mut offscreen {
-        offscreen.write(main_mut(&mut windows)?, "1-after-3-clicks")?;
-    }
+    snapshot(
+        offscreen.as_mut(),
+        main_mut(&mut windows)?,
+        "1-after-3-clicks",
+    )?;
 
     let tree = main(&windows);
     let width = find_by_test_id(tree, "progress-fill")
@@ -125,10 +131,8 @@ pub fn run(
     println!("== details window {id} ==\n{}", window.tree.debug_dump());
     let id = *id;
     select_details_count(tokio, runtime, &mut windows, id)?;
-    if let Some(offscreen) = &mut offscreen
-        && let Some(window) = windows.get_mut(&id)
-    {
-        offscreen.write(&mut window.tree, "5-details")?;
+    if let Some(window) = windows.get_mut(&id) {
+        snapshot(offscreen.as_mut(), &mut window.tree, "5-details")?;
     }
 
     for (id, window) in windows.iter() {
@@ -174,9 +178,11 @@ fn toggle_dots(
     if card_hidden >= card_shown {
         bail!("hiding the dots row did not give its space back ({card_shown} -> {card_hidden})");
     }
-    if let Some(offscreen) = offscreen.as_deref_mut() {
-        offscreen.write(main_mut(windows)?, "2-dots-hidden")?;
-    }
+    snapshot(
+        offscreen.as_deref_mut(),
+        main_mut(windows)?,
+        "2-dots-hidden",
+    )?;
 
     click(runtime, MAIN_WINDOW_ID, main(windows), toggle)?;
     settle(tokio, runtime, windows)?;
@@ -185,9 +191,7 @@ fn toggle_dots(
     if height(windows, "dots").is_none() || card_again != card_shown {
         bail!("showing the dots row again did not restore its layout");
     }
-    if let Some(offscreen) = offscreen {
-        offscreen.write(main_mut(windows)?, "3-dots-shown")?;
-    }
+    snapshot(offscreen, main_mut(windows)?, "3-dots-shown")?;
     Ok(())
 }
 
@@ -225,9 +229,7 @@ fn scroll_list(
     if tree.scroll_offset(list) != Some((0.0, LINE_HEIGHT)) || label != "Scrolled: 40 px" {
         bail!("wheel scrolling did not reach the list and its onScroll handler");
     }
-    if let Some(offscreen) = offscreen {
-        offscreen.write(main_mut(windows)?, "4-list-scrolled")?;
-    }
+    snapshot(offscreen, main_mut(windows)?, "4-list-scrolled")?;
 
     let tree = main(windows);
     let top = find_by_test_id(tree, "button:Top").context("no node with testID=\"button:Top\"")?;
@@ -241,6 +243,27 @@ fn scroll_list(
     );
     if tree.scroll_offset(list) != Some((0.0, 0.0)) || label != "Scrolled: 0 px" {
         bail!("scrollTo did not reach the list, or its scroll event did not reach React");
+    }
+    Ok(())
+}
+
+/// Paints `tree` as a window at [`PNG_SCALE`] would, fails if the frame's estimate does
+/// not fit the GPU bump buffers (the demo must never warn), and writes it to
+/// `<dir>/<name>.png` when rendering PNGs.
+fn snapshot(
+    offscreen: Option<&mut Offscreen>,
+    tree: &mut SceneTree,
+    name: &str,
+) -> anyhow::Result<()> {
+    let mut scene = Scene::new();
+    tree.paint(&mut scene, PNG_SCALE);
+    let (estimate, capacity) = (Work::estimate(&scene, PNG_SCALE), Work::capacity());
+    println!("{name}: estimated {estimate:?}, capacity {capacity:?}");
+    if !estimate.fits(capacity) {
+        bail!("frame {name:?} may not fit the GPU bump buffers: {estimate:?} > {capacity:?}");
+    }
+    if let Some(offscreen) = offscreen {
+        offscreen.write(&scene, name)?;
     }
     Ok(())
 }

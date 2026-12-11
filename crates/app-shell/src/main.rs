@@ -13,10 +13,13 @@
 mod app;
 mod fonts;
 mod gpu;
+mod gpu_budget;
 mod headless;
 mod input;
 mod offscreen;
 mod scroll;
+#[cfg(test)]
+mod stress_tests;
 
 use std::path::PathBuf;
 

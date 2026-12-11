@@ -46,6 +46,8 @@ Rules:
   brushes, so the JS contract survives API changes in Taffy/Vello. Taffy 0.16 already
   turned `AlignItems` from an enum into a struct, and the protocol was unaffected.
 * `wgpu` is not a direct dependency. We use `vello::wgpu` so the versions cannot drift.
+* `vello_encoding` is a patched copy in `vendor/`, so `app-shell` can size Vello's fixed
+  GPU bump buffers (`gpu.rs`). Without it Vello reserves 165 MiB whatever the scene.
 
 ## Data flow
 

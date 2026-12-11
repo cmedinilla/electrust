@@ -11,6 +11,8 @@
 //!
 //! It knows nothing about V8, windows or event loops.
 
+#[cfg(feature = "bench-scenes")]
+pub mod bench_scenes;
 mod error;
 mod gradient;
 mod hit_test;

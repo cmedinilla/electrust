@@ -12,11 +12,15 @@ use vello::wgpu::{self, CurrentSurfaceTexture};
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, Scene};
 use winit::window::Window;
 
+use crate::gpu_budget::{self, CapacityWatch, Work};
+
 /// GPU state shared by every window: the wgpu instance/devices and one Vello renderer
 /// per device (compatible surfaces reuse the same device).
 pub struct Gpu {
     context: RenderContext,
     renderers: HashMap<usize, Renderer>,
+    /// What Vello's bump buffers hold; every renderer of the process shares the size.
+    capacity: Work,
 }
 
 /// Outcome of [`Gpu::render`].
@@ -32,13 +36,16 @@ pub enum Frame {
 /// One window's swapchain plus Vello's intermediate target.
 pub struct WindowSurface {
     surface: RenderSurface<'static>,
+    watch: CapacityWatch,
 }
 
 impl Gpu {
     pub fn new() -> Self {
+        gpu_budget::configure();
         Self {
             context: RenderContext::new(),
             renderers: HashMap::new(),
+            capacity: Work::capacity(),
         }
     }
 
@@ -67,7 +74,10 @@ impl Gpu {
             tracing::info!("GPU: {} ({:?})", adapter.name, adapter.backend);
             slot.insert(renderer);
         }
-        Ok(WindowSurface { surface })
+        Ok(WindowSurface {
+            surface,
+            watch: CapacityWatch::default(),
+        })
     }
 
     pub fn resize(&self, target: &mut WindowSurface, width: u32, height: u32) {
@@ -77,17 +87,26 @@ impl Gpu {
         }
     }
 
-    /// Rasterizes `scene` into the intermediate target and blits it to the swapchain.
+    /// Rasterizes `scene`, painted at `scale`, into the intermediate target and blits it
+    /// to the swapchain.
     ///
     /// Returns [`Frame::Occluded`] or [`Frame::Retry`] when no frame could be acquired
     /// (a window that is not on screen yet, or a surface that had to be reconfigured):
     /// the caller must draw again later instead of treating the scene as painted.
     pub fn render(
         &mut self,
-        target: &WindowSurface,
+        target: &mut WindowSurface,
         scene: &Scene,
+        scale: f64,
         base_color: Color,
     ) -> anyhow::Result<Frame> {
+        // Rendered anyway: an overflow only drops the content that did not fit.
+        if let Some(warning) = target
+            .watch
+            .observe(Work::estimate(scene, scale), self.capacity)
+        {
+            tracing::warn!("{warning}");
+        }
         let surface = &target.surface;
         let handle = &self.context.devices[surface.dev_id];
         let (width, height) = (surface.config.width, surface.config.height);

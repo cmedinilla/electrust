@@ -226,10 +226,10 @@ impl App {
         }
         state.scene.reset();
         state.tree.paint(&mut state.scene, scale);
-        let Some(native) = &state.native else {
+        let Some(native) = &mut state.native else {
             return Ok(());
         };
-        match gpu.render(&native.surface, &state.scene, BACKGROUND)? {
+        match gpu.render(&mut native.surface, &state.scene, scale, BACKGROUND)? {
             Frame::Presented => state.painted_generation = Some(state.tree.generation()),
             // A new window's first frame can fail like this; it must not count as painted.
             // An occluded window is redrawn on `WindowEvent::Occluded(false)`.

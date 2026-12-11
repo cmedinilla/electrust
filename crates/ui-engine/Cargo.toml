@@ -19,7 +19,13 @@ vello.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[features]
+# Generated benchmark trees (`ui_engine::bench_scenes`), for benches and stress tests.
+bench-scenes = []
+
 [dev-dependencies]
+# Enables `bench-scenes` for the benchmarks.
+ui-engine = { path = ".", features = ["bench-scenes"] }
 serde_json.workspace = true
 criterion.workspace = true
 

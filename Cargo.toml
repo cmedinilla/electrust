@@ -6,6 +6,9 @@ members = [
     "crates/ui-engine",
     "crates/core-protocol",
 ]
+# Vendored third-party crates are patched in below, not built as workspace members, so
+# `cargo fmt` and `clippy -D warnings` do not run on upstream code.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,7 +27,9 @@ deno_core = "0.413"
 
 # Windowing / GPU
 winit = "0.30"
-vello = "0.12"          # re-exports `vello::wgpu`; we never depend on wgpu directly to avoid version skew
+# re-exports `vello::wgpu`; we never depend on wgpu directly to avoid version skew.
+# `bump_estimate` lets app-shell warn when a frame may not fit the GPU bump buffers.
+vello = { version = "0.12", features = ["bump_estimate"] }
 pollster = "1"
 png = "0.17"         # offscreen render check (--render-png)
 
@@ -53,3 +58,8 @@ opt-level = 2
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Vello 0.12 allocates ~165 MiB of fixed GPU bump buffers; this copy lets app-shell size
+# them. See vendor/README.md, and replace the copy on every vello bump.
+[patch.crates-io]
+vello_encoding = { path = "vendor/vello_encoding" }
